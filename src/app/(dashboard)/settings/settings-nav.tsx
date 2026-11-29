@@ -1,13 +1,13 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { BarChart3, Building2, Gauge, KeyRound, Mail, Sparkles, Tag, Users, type LucideIcon } from 'lucide-react'
+import { BarChart3, Building2, Gauge, KeyRound, Mail, Send, Sparkles, Tag, Users, type LucideIcon } from 'lucide-react'
 import type { SettingsNavGroup, SettingsTab } from '@/lib/settings/nav'
 
 // `icon` en nav.ts es un nombre de lucide como string: se resuelve aquí con un
 // mapa explícito para no arrastrar toda la librería al bundle.
 const ICONS: Record<string, LucideIcon> = {
-  BarChart3, Building2, Gauge, KeyRound, Mail, Sparkles, Tag, Users,
+  BarChart3, Building2, Gauge, KeyRound, Mail, Send, Sparkles, Tag, Users,
 }
 
 export function SettingsNav({
