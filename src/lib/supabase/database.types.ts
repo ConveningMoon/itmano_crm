@@ -3175,6 +3175,30 @@ export type Database = {
           },
         ]
       }
+      telegram_link_tokens: {
+        Row: {
+          created_at: string
+          expires_at: string
+          token_hash: string
+          used_at: string | null
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          expires_at: string
+          token_hash: string
+          used_at?: string | null
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          expires_at?: string
+          token_hash?: string
+          used_at?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
       tenant_quality_bands: {
         Row: {
           active_leads: number
@@ -3321,6 +3345,9 @@ export type Database = {
           id: string
           role: string
           telegram_chat_id: string | null
+          telegram_linked_at: string | null
+          telegram_muted: string[]
+          telegram_scope: string
           tenant_id: string | null
         }
         Insert: {
@@ -3328,6 +3355,9 @@ export type Database = {
           id: string
           role: string
           telegram_chat_id?: string | null
+          telegram_linked_at?: string | null
+          telegram_muted?: string[]
+          telegram_scope?: string
           tenant_id?: string | null
         }
         Update: {
@@ -3335,6 +3365,9 @@ export type Database = {
           id?: string
           role?: string
           telegram_chat_id?: string | null
+          telegram_linked_at?: string | null
+          telegram_muted?: string[]
+          telegram_scope?: string
           tenant_id?: string | null
         }
         Relationships: [
