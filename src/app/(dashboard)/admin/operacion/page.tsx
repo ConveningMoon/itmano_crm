@@ -14,7 +14,9 @@ import {
   AlertsSection, CalendarSection, HealthSection, IntegrationsSection, ProvidersSection, TenantsSection,
   type IntegrationGroup,
 } from './sections'
-import { OperacionSkeleton } from './operacion-skeleton'
+import { OperacionSkeleton, TelegramBotSkeleton } from './operacion-skeleton'
+import { TelegramBotSection } from './telegram-bot-section'
+import { webhookRegistration } from '@/lib/telegram/webhook-guard'
 
 export const metadata = pageMetadata('/admin/operacion')
 
@@ -37,7 +39,7 @@ function integrationGroups(): IntegrationGroup[] {
       v('PADDLE_PRICE_GROWTH_MONTH'), v('PADDLE_PRICE_GROWTH_YEAR'), v('PADDLE_PRICE_PARTNER_MONTH'), v('PADDLE_PRICE_PARTNER_YEAR'), v('PADDLE_PRICE_PARTNER_SEAT_MONTH'), v('PADDLE_PRICE_PARTNER_SEAT_YEAR'),
     ] },
     { label: 'Avisos y procesos', vars: [
-      v('TELEGRAM_BOT_TOKEN'), v('NOTIFICATIONS_WEBHOOK_SECRET'), v('CRON_SECRET'),
+      v('TELEGRAM_BOT_TOKEN'), v('TELEGRAM_WEBHOOK_SECRET'), v('NOTIFICATIONS_WEBHOOK_SECRET'), v('CRON_SECRET'),
       v('STUDIO_RENDER_SECRET'), v('CONTACT_WEBHOOK_SECRET'),
     ] },
   ]
@@ -50,6 +52,12 @@ async function OperacionContent() {
   const input = await getPlatformOpsInput()
   const model = buildOpsModel(input)
   const pending = buildAlerts(model)
+  const reg = webhookRegistration(process.env)
+  const guard = {
+    allowed: reg.allowed,
+    reason: reg.allowed ? null : reg.reason,
+    url: reg.allowed ? reg.url : null,
+  }
   const critical = pending.filter(a => a.severity === 'critical').length
 
   return (
@@ -84,6 +92,13 @@ async function OperacionContent() {
       <section>
         <SettingsSectionHead title="Alertas enviadas" description="Las últimas que mandó el cron diario por Telegram." />
         <AlertsSection alerts={input.recentAlerts} />
+      </section>
+
+      <section>
+        <SettingsSectionHead title="Bot de Telegram" description="Estado del bot y del webhook de la plataforma, y tu propia conexión para recibir los avisos." />
+        <Suspense fallback={<TelegramBotSkeleton />}>
+          <TelegramBotSection userId={ctx.user_id} role="super_admin" guard={guard} />
+        </Suspense>
       </section>
 
       <section>

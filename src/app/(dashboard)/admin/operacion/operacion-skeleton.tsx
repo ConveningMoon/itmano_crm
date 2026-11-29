@@ -29,3 +29,22 @@ export function OperacionSkeleton() {
     </div>
   )
 }
+
+// Tarjeta del bot de Telegram (filas etiqueta/valor) y la de conexión personal.
+export function TelegramBotSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Cargando bot de Telegram" className="settings-stack">
+      {[...Array(2)].map((_, i) => (
+        <div key={i} className="settings-card settings-stack settings-stack-tight">
+          <Skeleton w="160px" h={15} r={4} />
+          {[...Array(i === 0 ? 4 : 2)].map((__, j) => (
+            <div key={j} className="settings-inline" style={{ justifyContent: 'space-between' }}>
+              <Skeleton w="120px" h={12} r={3} />
+              <Skeleton w="180px" h={12} r={3} />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
