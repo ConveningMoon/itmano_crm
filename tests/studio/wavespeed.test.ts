@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('server-only', () => ({}))
 const report = vi.fn()
-vi.mock('@/lib/services/ai-credit-alert', () => ({ reportAiCreditError: (...a: unknown[]) => report(...a) }))
+vi.mock('@/lib/services/ai-credit-alert', () => ({
+  reportAiCreditError: (...a: unknown[]) => report(...a),
+  sanitize: (s: string) => s.split('ws-test-key-123456').join('[redactado]').slice(0, 200),
+}))
 
-import { generateImage, isWaveSpeedCreditError, lastImageModel, WaveSpeedError } from '@/lib/studio/wavespeed'
+import { generateImage, isWaveSpeedCreditError, WaveSpeedError } from '@/lib/studio/wavespeed'
 import { wavespeedImageCostUsd } from '@/lib/services/ai-usage'
 
 const BASE = 'https://api.wavespeed.ai/api/v3'
@@ -48,7 +51,6 @@ describe('generateImage', () => {
     expect(r.data.equals(PNG)).toBe(true)
     expect(r.model).toBe('wavespeed/google/nano-banana/text-to-image')
     expect(r.costUsd).toBe(wavespeedImageCostUsd('google/nano-banana/text-to-image'))
-    expect(lastImageModel()).toBe(r.model)
     const submit = calls[0]
     expect(submit.url).toBe(`${BASE}/google/nano-banana/text-to-image`)
     expect((submit.init!.headers as Record<string, string>).Authorization).toBe('Bearer ws-test-key-123456')

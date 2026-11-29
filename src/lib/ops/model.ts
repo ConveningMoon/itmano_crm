@@ -163,7 +163,11 @@ export interface ProviderCard {
   /** Saldo de IA con el que se decide la alerta de saldo bajo (sólo con saldo conocido). */
   aiBalance?: { balanceUsd: number; days: number | null; low: boolean }
   /** Conciliación de Anthropic sumada sobre los días con factura leída. */
-  reconcile?: { billed: number; recorded: number; days: number; gap: boolean }
+  reconcile?: {
+    billed: number; recorded: number; days: number; gap: boolean
+    /** Día de decisión (D-2, el más reciente que se considera completo) y sus cifras. */
+    decisionDay: string; decisionBilled: number | null; decisionRecorded: number
+  }
 }
 
 function worst(statuses: GaugeStatus[]): GaugeStatus {
@@ -238,13 +242,27 @@ export function formatDaysLeft(days: number): string {
   return `≈ ${Math.max(Math.floor(days), 0)} días`
 }
 
-function reconcileOf(rows: OpsInput['anthropicReconcile']): ProviderCard['reconcile'] {
+/**
+ * Conciliación de 7 días. La tarjeta muestra las sumas; la alerta se decide sólo
+ * con el día D-2: el cost_report tarda de 4 a 24 h en completarse, así que D-1
+ * puede venir incompleto. Sólo alerta cuando se facturó MÁS de lo registrado
+ * (gasto fuera del CRM): facturado menor que registrado es un dato a medias.
+ */
+function reconcileOf(rows: OpsInput['anthropicReconcile'], now: Date): ProviderCard['reconcile'] {
   const read = rows.filter(r => r.billed !== null)
   if (read.length === 0) return undefined
   const billed = read.reduce((sum, r) => sum + Number(r.billed), 0)
   const recorded = read.reduce((sum, r) => sum + r.recorded, 0)
-  const diff = Math.abs(billed - recorded)
-  return { billed, recorded, days: read.length, gap: diff > RECONCILE_GAP_USD && diff > billed * RECONCILE_GAP_RATIO }
+  const decisionDay = new Date(now.getTime() - 2 * 86_400_000).toISOString().slice(0, 10)
+  const d = rows.find(r => r.day === decisionDay)
+  const dBilled = d?.billed ?? null
+  const dRecorded = d?.recorded ?? 0
+  const diff = dBilled === null ? 0 : dBilled - dRecorded
+  return {
+    billed, recorded, days: read.length,
+    gap: dBilled !== null && diff > RECONCILE_GAP_USD && diff > dBilled * RECONCILE_GAP_RATIO,
+    decisionDay, decisionBilled: dBilled, decisionRecorded: dRecorded,
+  }
 }
 
 function daysFact(days: number | null): { label: string; value: string } {
@@ -284,7 +302,7 @@ function aiCard(input: OpsInput, provider: AiProviderKey, now: Date): ProviderCa
     } else {
       facts.push({ label: 'Saldo estimado', value: 'Sin saldo anotado' })
     }
-    reconcile = reconcileOf(input.anthropicReconcile)
+    reconcile = reconcileOf(input.anthropicReconcile, now)
     if (reconcile) {
       facts.push({
         label: `Conciliación (${reconcile.days} días)`,

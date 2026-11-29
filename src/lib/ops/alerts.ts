@@ -56,13 +56,15 @@ export function buildAlerts(model: OpsModel, now: Date = new Date()): AlertCandi
       const rate = days === null ? '' : ` · alcanza para ${formatDaysLeft(days)} al ritmo actual`
       out.push({
         key: `ai_balance_low.${p.key}`, period: dayKey(now), severity: 'warn',
-        message: `${p.label} · ${kind} ${formatValue('usd', Math.max(balanceUsd, 0))}${rate}. Recarga crédito.`,
+        message: `${p.label} · ${kind} ${formatValue('usd', Math.max(balanceUsd, 0))}${rate}. Recarga crédito${p.key === 'anthropic' ? ' y anota el nuevo saldo en /admin/operacion' : ''}.`,
       })
     }
     if (p.reconcile?.gap) {
+      const r = p.reconcile
       out.push({
-        key: `ai_reconcile_gap.${p.key}`, period: dayKey(now), severity: 'warn',
-        message: `${p.label} · facturado ${formatValue('usd', p.reconcile.billed)} vs registrado ${formatValue('usd', p.reconcile.recorded)} en ${p.reconcile.days} días. Hay gasto fuera del CRM o sin registrar.`,
+        // Una alerta por día de decisión con brecha, no una por corrida.
+        key: `ai_reconcile_gap.${p.key}`, period: r.decisionDay, severity: 'warn',
+        message: `${p.label} · el ${r.decisionDay} se facturó ${formatValue('usd', r.decisionBilled ?? 0)} y el CRM registró ${formatValue('usd', r.decisionRecorded)}. Hay gasto fuera del CRM o sin registrar.`,
       })
     }
   }

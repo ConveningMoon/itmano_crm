@@ -6,7 +6,7 @@ vi.mock('@/lib/services/telegram', () => ({ sendTelegramMessage: (...a: unknown[
 vi.mock('@/lib/services/platform-requests', () => ({ superAdminChatIds: (...a: unknown[]) => chatIds(...a) }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 
-import { deliverPlatformAlerts } from '@/lib/services/platform-alerts'
+import { deliverPlatformAlerts, envPrefix } from '@/lib/services/platform-alerts'
 
 const cand = (key: string) => ({ key, period: '2026-11-29', severity: 'warn' as const, message: `msg ${key}` })
 
@@ -79,5 +79,24 @@ describe('deliverPlatformAlerts', () => {
     const { db } = fakeDb([], { message: 'boom' })
     const r = await deliverPlatformAlerts(db, [cand('x')])
     expect(r.error).toBe('boom')
+  })
+})
+
+describe('envPrefix', () => {
+  it('producción no lleva etiqueta; preview, local y sandbox sí', () => {
+    expect(envPrefix({ VERCEL_ENV: 'production' } as never)).toBe('')
+    expect(envPrefix({ VERCEL_ENV: 'preview' } as never)).toBe('[preview] ')
+    expect(envPrefix({} as never)).toBe('[local] ')
+    expect(envPrefix({ VERCEL_ENV: 'production', NEXT_PUBLIC_SUPABASE_URL: 'https://xpaixcowvyksgluazwzn.supabase.co' } as never)).toBe('[sandbox] ')
+  })
+
+  it('el mensaje guardado y el de Telegram llevan la etiqueta fuera de producción', async () => {
+    vi.stubEnv('VERCEL_ENV', 'preview'); vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://example.test')
+    const { db, upsert } = fakeDb([{ id: 'a1', severity: 'warn', message: '[preview] msg x' }])
+    chatIds.mockResolvedValue(['42'])
+    send.mockResolvedValue({ ok: true })
+    await deliverPlatformAlerts(db, [cand('x')])
+    expect((upsert.mock.calls[0] as unknown as [{ message: string }[]])[0][0].message).toBe('[preview] msg x')
+    vi.unstubAllEnvs()
   })
 })

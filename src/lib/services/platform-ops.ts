@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getPlatformOpsInput } from '@/lib/data/platform-ops'
 import { buildOpsModel, type OpsModel } from '@/lib/ops/model'
 import { buildAlerts } from '@/lib/ops/alerts'
-import { readAnthropicBilledDay, readWaveSpeedBalance } from '@/lib/services/provider-readings'
+import { readAnthropicBilledDays, readWaveSpeedBalance } from '@/lib/services/provider-readings'
 import { alertsTelegramText, deliverPlatformAlerts } from '@/lib/services/platform-alerts'
 
 // La pasada diaria del panel de operación (cron /api/cron/platform-ops):
@@ -50,21 +50,27 @@ type MetricRow = {
   value: number; limit_value: null; unit: string
 }
 
-// Saldo real de WaveSpeed y conciliación del día UTC anterior de Anthropic
-// (facturado por la Admin API vs registrado en ai_usage_events). El día va en
-// `account` ('YYYY-MM-DD'). Sin el lado facturado no se guarda el registrado:
-// la conciliación necesita ambos.
+// Saldo real de WaveSpeed y conciliación de Anthropic (facturado por la Admin
+// API vs registrado en ai_usage_events). Cada corrida relee los últimos 7 días
+// UTC completos (D-7..D-1): el cost_report tarda de 4 a 24 h en completarse y un
+// día leído a medias se corrige en la corrida siguiente. Se inserta una fila
+// facturada y una registrada por día (el día va en `account`, 'YYYY-MM-DD'); el
+// cargador conserva la última fila de cada día, así que la relectura sobrescribe.
+// Sin el lado facturado no se guarda el registrado: la conciliación necesita ambos.
+const RECONCILE_DAYS = 7
+
 async function readProviders(db: Db, now: Date, report: PlatformOpsReport): Promise<void> {
-  const day = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10)
+  const firstDay = new Date(now.getTime() - RECONCILE_DAYS * 86_400_000).toISOString().slice(0, 10)
   const fromErr = (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })
   const [ws, billed, recorded] = await Promise.all([
     readWaveSpeedBalance().catch(fromErr),
-    readAnthropicBilledDay(day).catch(fromErr),
+    readAnthropicBilledDays(firstDay, RECONCILE_DAYS).catch(fromErr),
     (async () => {
-      const { data, error } = await db.rpc('ai_daily_spend', { p_provider: 'anthropic', p_days: 1 })
+      const { data, error } = await db.rpc('ai_daily_spend', { p_provider: 'anthropic', p_days: RECONCILE_DAYS })
       if (error) throw new Error(error.message)
-      const row = ((data ?? []) as { day: string; cost_usd: number }[]).find(r => String(r.day).slice(0, 10) === day)
-      return { ok: true as const, value: Number(row?.cost_usd ?? 0) }
+      const byDay: Record<string, number> = {}
+      for (const r of (data ?? []) as { day: string; cost_usd: number }[]) byDay[String(r.day).slice(0, 10)] = Number(r.cost_usd ?? 0)
+      return { ok: true as const, byDay }
     })().catch(fromErr),
   ])
 
@@ -76,8 +82,10 @@ async function readProviders(db: Db, now: Date, report: PlatformOpsReport): Prom
   }
 
   if (billed.ok && recorded.ok) {
-    rows.push({ provider: 'anthropic', metric: 'billed_usd_day', account: day, tenant_id: null, value: billed.costUsd, limit_value: null, unit: 'usd' })
-    rows.push({ provider: 'anthropic', metric: 'recorded_usd_day', account: day, tenant_id: null, value: recorded.value, limit_value: null, unit: 'usd' })
+    for (const day of Object.keys(billed.byDay).sort()) {
+      rows.push({ provider: 'anthropic', metric: 'billed_usd_day', account: day, tenant_id: null, value: billed.byDay[day], limit_value: null, unit: 'usd' })
+      rows.push({ provider: 'anthropic', metric: 'recorded_usd_day', account: day, tenant_id: null, value: recorded.byDay[day] ?? 0, limit_value: null, unit: 'usd' })
+    }
   } else if (!billed.ok) {
     report.warnings.push(billed.reason === 'sin_llave'
       ? 'anthropic: conciliación omitida (falta ANTHROPIC_ADMIN_API_KEY)'

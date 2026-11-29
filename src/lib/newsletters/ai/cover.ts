@@ -1,7 +1,7 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { assertAiWithinLimit } from '@/lib/services/ai-limit'
-import { WaveSpeedError } from '@/lib/studio/wavespeed'
+import { sanitize } from '@/lib/services/ai-credit-alert'
 import { recordAiUsage } from '@/lib/services/ai-usage'
 import { getStudioBrand } from '@/lib/data/studio'
 import { directScene, DIRECTOR_MODEL } from '@/lib/studio/prompt-director'
@@ -139,7 +139,9 @@ export async function generateCover(args: {
     const { data } = db.storage.from('newsletter-media').getPublicUrl(path)
     return { ok: true, url: data.publicUrl }
   } catch (e) {
-    if (e instanceof WaveSpeedError) return { ok: false, error: 'No se pudo generar la portada en este momento. Inténtalo más tarde.' }
-    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo generar la portada' }
+    // Cualquier error (saldo de Anthropic en el director de escena, WaveSpeed,
+    // red) es de operación, no del tenant: el detalle va al log del servidor.
+    console.error(JSON.stringify({ service: 'newsletter-cover', error: sanitize(e instanceof Error ? e.message : String(e)) }))
+    return { ok: false, error: 'No se pudo generar la portada en este momento. Inténtalo más tarde.' }
   }
 }

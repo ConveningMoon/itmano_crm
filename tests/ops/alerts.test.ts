@@ -89,13 +89,34 @@ describe('alertas de saldo y conciliación de IA', () => {
     expect(keysOf({ waveSpeedBalances: [snap('2026-11-15T06:00:00Z', 3)] }).some(x => x.key === 'ai_balance_low.wavespeed')).toBe(false)
   })
 
-  it('conciliación: facturado 10 vs registrado 7 en 7 días alerta; 10 vs 9.5 no', () => {
-    const rec = (billed: number, recorded: number) => Array.from({ length: 7 }, (_, i) => ({
-      day: `2026-11-${11 + i}`, billed: i === 0 ? billed : 0, recorded: i === 0 ? recorded : 0,
-    }))
-    expect(keysOf({ anthropicReconcile: rec(10, 7) }).find(x => x.key === 'ai_reconcile_gap.anthropic'))
-      .toMatchObject({ period: '2026-11-18', severity: 'warn' })
-    expect(keysOf({ anthropicReconcile: rec(10, 9.5) }).some(x => x.key === 'ai_reconcile_gap.anthropic')).toBe(false)
+  // NOW = 2026-11-18: D-2 = 2026-11-16.
+  const recDays = (over: Record<string, [number | null, number]>) => Array.from({ length: 7 }, (_, i) => {
+    const day = `2026-11-${12 + i}`
+    const [billed, recorded] = over[day] ?? [0, 0]
+    return { day, billed, recorded }
+  })
+  const gapAlerts = (rows: ReturnType<typeof recDays>) => keysOf({ anthropicReconcile: rows }).filter(x => x.key === 'ai_reconcile_gap.anthropic')
+
+  it('conciliación: facturado 10 vs registrado 7 en D-2 alerta con ese día como periodo', () => {
+    expect(gapAlerts(recDays({ '2026-11-16': [10, 7] }))).toEqual([
+      expect.objectContaining({ period: '2026-11-16', severity: 'warn' }),
+    ])
+    expect(gapAlerts(recDays({ '2026-11-16': [10, 9.5] }))).toHaveLength(0)
+  })
+
+  it('conciliación: facturado 0 vs registrado 5 (dato a medias) no alerta', () => {
+    expect(gapAlerts(recDays({ '2026-11-16': [0, 5], '2026-11-17': [0, 5] }))).toHaveLength(0)
+  })
+
+  it('conciliación: una brecha en otro día no genera alerta (sólo cuenta D-2); una brecha repetida no da 7 alertas', () => {
+    expect(gapAlerts(recDays({ '2026-11-14': [10, 0], '2026-11-17': [10, 0] }))).toHaveLength(0)
+    const all = recDays(Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`2026-11-${12 + i}`, [10, 0] as [number, number]])))
+    expect(gapAlerts(all)).toHaveLength(1)
+  })
+
+  it('saldo bajo de Anthropic recuerda anotar el nuevo saldo', () => {
+    const a = keysOf({ settings: [anth(4)] }).find(x => x.key === 'ai_balance_low.anthropic')!
+    expect(a.message).toContain('/admin/operacion')
   })
 })
 

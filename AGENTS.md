@@ -66,7 +66,7 @@ Detalles: `docs/agents/environments.md`.
 ## Servicios externos y dinero real
 
 Local usa Supabase sandbox, pero puede heredar llaves reales de Anthropic,
-Google AI, Resend, Telegram y Paddle.
+WaveSpeed, Resend, Telegram y Paddle.
 
 - Antes de ejecutar cualquier flujo que consuma IA pagada, avisa a Dylan con una
   estimación y el número de ejecuciones. Incluye pruebas disparadas desde UI.

@@ -81,7 +81,7 @@ describe('proveedores', () => {
       settings: [setting('anthropic', { balance_usd: 20, balance_recorded_at: '2026-11-01T00:00:00Z' })],
       aiSpendSinceBalance: { anthropic: 6 },
       aiDailySpend: { anthropic: Array.from({ length: 7 }, (_, i) => ({ day: `2026-11-${11 + i}`, cost_usd: 1 })) },
-      anthropicReconcile: [{ day: '2026-11-17', billed: 10, recorded: 9.5 }, { day: '2026-11-16', billed: null, recorded: 3 }],
+      anthropicReconcile: [{ day: '2026-11-16', billed: 10, recorded: 9.5 }, { day: '2026-11-15', billed: null, recorded: 3 }],
     }), NOW)
     const card = m.providers.find(p => p.key === 'anthropic')!
     expect(card.gauges.find(g => g.id === 'balance_used')!.alertable).toBe(false)

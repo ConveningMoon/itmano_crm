@@ -1,5 +1,5 @@
 import 'server-only'
-import { reportAiCreditError } from '@/lib/services/ai-credit-alert'
+import { reportAiCreditError, sanitize } from '@/lib/services/ai-credit-alert'
 import { isLocalAiSpendBlocked, LOCAL_AI_SPEND_MESSAGE } from '@/lib/services/ai-guard'
 import { wavespeedImageCostUsd } from '@/lib/services/ai-usage'
 
@@ -24,11 +24,6 @@ const BASE = 'https://api.wavespeed.ai/api/v3'
 const DEFAULT_FAMILY = 'google/nano-banana'
 const DEFAULT_POLL_TIMEOUT_MS = 120_000
 const MAX_TRANSIENT_RETRIES = 2
-
-let lastModel: string | null = null
-
-/** Último modelo (con prefijo `wavespeed/`) que sirvió una imagen en este proceso. */
-export function lastImageModel(): string | null { return lastModel }
 
 export class WaveSpeedError extends Error {}
 
@@ -60,8 +55,9 @@ function friendlyError(status: number, body: string): string {
   if (status === 401) return 'La API key de WaveSpeed no es válida (revisa WAVESPEED_API_KEY en Vercel).'
   if (status === 403) return 'WaveSpeed rechazó la solicitud (403): revisa los permisos de la cuenta o la lista de IPs permitidas.'
   if (status === 429) return 'Se alcanzó el límite de solicitudes de WaveSpeed (429). Intenta más tarde.'
-  if (status === 400) return `WaveSpeed rechazó la solicitud (400): ${body}`
-  return `WaveSpeed falló (${status}): ${body}`
+  // El cuerpo puede repetir la llave: se sanea antes de mostrarlo o registrarlo.
+  if (status === 400) return `WaveSpeed rechazó la solicitud (400): ${sanitize(body)}`
+  return `WaveSpeed falló (${status}): ${sanitize(body)}`
 }
 
 function creditFailure(detail: string): WaveSpeedError {
@@ -111,7 +107,7 @@ async function request(url: string, init: RequestInit, timeoutMs = 30_000, retry
       headers: { Authorization: `Bearer ${apiKey()}`, ...(init.headers as Record<string, string> | undefined) },
     }, timeoutMs)
     if (res.ok) return res
-    const body = (await res.text()).slice(0, 300)
+    const body = (await res.text()).slice(0, 2000)
     if (isWaveSpeedCreditError(res.status, body)) throw creditFailure(body)
     const allowed = res.status === 429 ? retry.on429 : res.status >= 500 ? retry.on5xx : 0
     if (attempt < allowed) {
@@ -208,7 +204,6 @@ export async function generateImage(
       const img = await fetchWithTimeout(out, { method: 'GET' }, 30_000)
       if (!img.ok) throw new WaveSpeedError(`No se pudo descargar la imagen generada (${img.status})`)
       const model = `wavespeed/${modelId}`
-      lastModel = model
       return { data: Buffer.from(await img.arrayBuffer()), model, costUsd: wavespeedImageCostUsd(modelId) }
     }
     if (status === 'failed' || status === 'cancelled' || status === 'timeout' || status === 'deleted') {

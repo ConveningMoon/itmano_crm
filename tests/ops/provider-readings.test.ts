@@ -19,7 +19,7 @@ vi.mock('@/lib/services/platform-alerts', () => ({
 }))
 vi.mock('next/server', () => ({ after: (cb: () => unknown) => { void cb() } }))
 
-import { readWaveSpeedBalance, readAnthropicBilledDay } from '@/lib/services/provider-readings'
+import { readWaveSpeedBalance, readAnthropicBilledDays } from '@/lib/services/provider-readings'
 import { runPlatformOps } from '@/lib/services/platform-ops'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -66,38 +66,57 @@ describe('readWaveSpeedBalance', () => {
   })
 })
 
-describe('readAnthropicBilledDay', () => {
-  it('suma amount (centavos) del día y lo pasa a USD', async () => {
+describe('readAnthropicBilledDays', () => {
+  const bucket = (day: string, amounts: string[]) => ({
+    starting_at: `${day}T00:00:00Z`, ending_at: `${day}T23:59:59Z`, results: amounts.map(amount => ({ amount, currency: 'USD' })),
+  })
+  it('una sola petición de 7 días; suma amount (centavos) por día y rellena con 0', async () => {
     fetchMock.mockResolvedValue(json({
-      data: [{ starting_at: '2026-11-28T00:00:00Z', ending_at: '2026-11-29T00:00:00Z',
-        results: [{ amount: '150.5', currency: 'USD' }, { amount: '49.5', currency: 'USD' }] }],
-      has_more: false,
+      data: [bucket('2026-11-22', ['150.5', '49.5']), bucket('2026-11-24', ['100'])], has_more: false,
     }))
-    expect(await readAnthropicBilledDay('2026-11-28')).toEqual({ ok: true, costUsd: 2 })
+    const r = await readAnthropicBilledDays('2026-11-22', 7)
+    expect(r).toMatchObject({ ok: true })
+    if (!r.ok) throw new Error('x')
+    expect(Object.keys(r.byDay)).toHaveLength(7)
+    expect(r.byDay).toMatchObject({ '2026-11-22': 2, '2026-11-23': 0, '2026-11-24': 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]
     expect(String(url)).toContain('/v1/organizations/cost_report')
-    expect(String(url)).toContain('starting_at=2026-11-28T00%3A00%3A00Z')
+    expect(String(url)).toContain('starting_at=2026-11-22T00%3A00%3A00Z')
     expect(String(url)).toContain('ending_at=2026-11-29T00%3A00%3A00Z')
+    expect(String(url)).toContain('bucket_width=1d')
+    expect(String(url)).toContain('limit=7')
+    expect(String(url)).not.toContain(ADMIN)
     expect(init.headers['x-api-key']).toBe(ADMIN)
   })
-  it('día sin resultados es 0', async () => {
+  it('pagina con next_page', async () => {
+    fetchMock
+      .mockResolvedValueOnce(json({ data: [bucket('2026-11-22', ['100'])], has_more: true, next_page: 'page_2' }))
+      .mockResolvedValueOnce(json({ data: [bucket('2026-11-23', ['200'])], has_more: false }))
+    const r = await readAnthropicBilledDays('2026-11-22', 7)
+    expect(r.ok && r.byDay).toMatchObject({ '2026-11-22': 1, '2026-11-23': 2 })
+    expect(String(fetchMock.mock.calls[1][0])).toContain('page=page_2')
+  })
+  it('sin resultados todo es 0', async () => {
     fetchMock.mockResolvedValue(json({ data: [], has_more: false }))
-    expect(await readAnthropicBilledDay('2026-11-28')).toEqual({ ok: true, costUsd: 0 })
+    const r = await readAnthropicBilledDays('2026-11-22', 7)
+    expect(r.ok && Object.values(r.byDay).every(v => v === 0)).toBe(true)
   })
   it('sin llave Admin', async () => {
     vi.stubEnv('ANTHROPIC_ADMIN_API_KEY', '')
-    expect(await readAnthropicBilledDay('2026-11-28')).toEqual({ ok: false, reason: 'sin_llave' })
+    expect(await readAnthropicBilledDays('2026-11-22', 7)).toEqual({ ok: false, reason: 'sin_llave' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
-  it('error HTTP sin filtrar la llave', async () => {
-    fetchMock.mockResolvedValue(new Response(`invalid x-api-key ${ADMIN}`, { status: 401 }))
-    const r = await readAnthropicBilledDay('2026-11-28')
+  it('error HTTP sin filtrar la llave, ni cortada por el recorte', async () => {
+    fetchMock.mockResolvedValue(new Response(`${'x'.repeat(120)} invalid x-api-key ${ADMIN}`, { status: 401 }))
+    const r = await readAnthropicBilledDays('2026-11-22', 7)
     expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toContain(ADMIN)
+    expect(JSON.stringify(r)).not.toContain('SECRETSECRET')
   })
   it('fallo de red sin filtrar la llave', async () => {
     fetchMock.mockRejectedValue(new Error(`fetch failed ${ADMIN}`))
-    const r = await readAnthropicBilledDay('2026-11-28')
+    const r = await readAnthropicBilledDays('2026-11-22', 7)
     expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toContain(ADMIN)
   })
@@ -105,19 +124,32 @@ describe('readAnthropicBilledDay', () => {
 
 describe('runPlatformOps con lecturas', () => {
   const now = new Date('2026-11-29T06:00:00Z')
-  it('guarda las filas y no marca errores', async () => {
+  it('relee 7 días: una fila facturada y una registrada por día, y las repite en cada corrida', async () => {
     fetchMock.mockImplementation(async (url: string) =>
       String(url).includes('wavespeed') ? json({ data: { balance: 9 } })
-        : json({ data: [{ results: [{ amount: '300' }] }], has_more: false }))
+        : json({ data: [{ starting_at: '2026-11-28T00:00:00Z', results: [{ amount: '300' }] }], has_more: false }))
     rpc.mockResolvedValue({ data: [{ day: '2026-11-28', cost_usd: 2.5 }], error: null })
     const r = await runPlatformOps(now)
     expect(r.errors).toEqual([])
     expect(r.warnings).toEqual([])
-    const rows = insert.mock.calls.flatMap(c => c[0] as { provider: string; metric: string; account: string | null; value: number }[])
-    expect(rows).toContainEqual(expect.objectContaining({ provider: 'wavespeed', metric: 'balance_usd', value: 9, unit: 'usd' }))
-    expect(rows).toContainEqual(expect.objectContaining({ provider: 'anthropic', metric: 'billed_usd_day', account: '2026-11-28', value: 3 }))
-    expect(rows).toContainEqual(expect.objectContaining({ provider: 'anthropic', metric: 'recorded_usd_day', account: '2026-11-28', value: 2.5 }))
-    expect(rpc).toHaveBeenCalledWith('ai_daily_spend', { p_provider: 'anthropic', p_days: 1 })
+    const rows = () => insert.mock.calls.flatMap(c => c[0] as { provider: string; metric: string; account: string | null; value: number }[])
+    expect(rows()).toContainEqual(expect.objectContaining({ provider: 'wavespeed', metric: 'balance_usd', value: 9, unit: 'usd' }))
+    expect(rows().filter(x => x.metric === 'billed_usd_day').map(x => x.account))
+      .toEqual(['2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28'])
+    expect(rows().filter(x => x.metric === 'recorded_usd_day')).toHaveLength(7)
+    expect(rows()).toContainEqual(expect.objectContaining({ metric: 'billed_usd_day', account: '2026-11-28', value: 3 }))
+    expect(rows()).toContainEqual(expect.objectContaining({ metric: 'recorded_usd_day', account: '2026-11-28', value: 2.5 }))
+    expect(rows()).toContainEqual(expect.objectContaining({ metric: 'recorded_usd_day', account: '2026-11-22', value: 0 }))
+    expect(rpc).toHaveBeenCalledWith('ai_daily_spend', { p_provider: 'anthropic', p_days: 7 })
+
+    // Segunda corrida: el día ya completo corrige el 3 → 4 y se inserta de nuevo
+    // (el cargador conserva la última fila de cada día).
+    insert.mockClear()
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).includes('wavespeed') ? json({ data: { balance: 9 } })
+        : json({ data: [{ starting_at: '2026-11-28T00:00:00Z', results: [{ amount: '400' }] }], has_more: false }))
+    await runPlatformOps(new Date('2026-11-30T06:00:00Z'))
+    expect(rows()).toContainEqual(expect.objectContaining({ metric: 'billed_usd_day', account: '2026-11-28', value: 4 }))
   })
   it('lectura fallida va a warnings, no a errors', async () => {
     fetchMock.mockResolvedValue(json({}, 500))

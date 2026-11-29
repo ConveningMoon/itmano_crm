@@ -21,7 +21,7 @@ antes de que se acabe, no cuando la IA falla para todos los clientes.
 
 - **D7** — Prepago manual, sin auto-recarga (hoy hay un solo cliente real).
 - **Alerta de saldo:** saldo < $5 **o** menos de 3 días al ritmo actual; Telegram
-  y campana, como máximo una al día por proveedor.
+  y la sección "Alertas recientes" del panel, como máximo una al día por proveedor.
 - **Alerta de crédito agotado** (error de la llamada): como máximo una por hora
   por proveedor.
 - **Llave Admin de Anthropic:** sólo en Vercel producción, nunca en local.
@@ -61,17 +61,23 @@ antes de que se acabe, no cuando la IA falla para todos los clientes.
 
 ## Pasos de Dylan
 
-1. Crear una llave Admin de Anthropic y cargarla **sólo** en producción:
+Orden obligatorio:
+
+1. La migración de la fase a producción (la aplica el agente tras la revisión).
+2. Cargar `WAVESPEED_API_KEY` en Vercel **producción y preview ANTES de
+   fusionar**: sin ella las portadas de newsletter de los tenants fallan desde
+   el primer despliegue. Crear la llave en WaveSpeed y cargarla con
+   `vercel env add WAVESPEED_API_KEY production|preview --project itmano-crm --scope james-dylans-projects --sensitive`.
+3. Fusionar el PR.
+4. Una prueba real en preview (~$0.10 en total): una portada de newsletter
+   (texto a imagen) y una pieza del Estudio con referencia (edición + subida).
+5. Sólo entonces quitar `GOOGLE_AI_API_KEY` y `GEMINI_IMAGE_MODEL` de Vercel.
+6. `ANTHROPIC_ADMIN_API_KEY` sólo en producción:
    `vercel env add ANTHROPIC_ADMIN_API_KEY production --project itmano-crm --scope james-dylans-projects --sensitive`
-2. Crear una llave de WaveSpeed para ITMANO y cargar `WAVESPEED_API_KEY` en
-   producción y preview, con el mismo estilo de comando (`production` y
-   `preview`).
-3. Anotar el saldo de Anthropic en `/admin/operacion` cada vez que cargue
+7. Anotar el saldo de Anthropic en `/admin/operacion` cada vez que cargue
    crédito.
-4. Tras desplegar, quitar `GOOGLE_AI_API_KEY` y `GEMINI_IMAGE_MODEL` de Vercel.
-5. Recomendado: llaves de Anthropic distintas para producción y local.
-6. Hacer una generación real del Estudio en producción y revisar la tarjeta de
-   WaveSpeed al día siguiente.
+8. Recomendado: llaves de Anthropic distintas para producción y local.
+9. Revisar la tarjeta de WaveSpeed al día siguiente.
 
 ## Criterio de terminado
 
@@ -79,3 +85,5 @@ antes de que se acabe, no cuando la IA falla para todos los clientes.
   real de WaveSpeed.
 - Un error de saldo genera una sola alerta de Telegram por hora.
 - Saldo bajo genera una sola alerta al día por proveedor.
+
+`scripts/gen-studio-fixtures.mjs` quedó obsoleto con el retiro de Google AI: ahora termina con un aviso (usar WaveSpeed si hace falta regenerar fixtures).
