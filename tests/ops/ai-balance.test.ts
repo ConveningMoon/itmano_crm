@@ -28,10 +28,19 @@ describe('averageDailySpend', () => {
   it('lista vacía es null', () => {
     expect(averageDailySpend([])).toBeNull()
   })
+  it('descarta días con costo NaN', () => {
+    expect(averageDailySpend([
+      { day: '2026-11-01', cost_usd: 4 },
+      { day: '2026-11-02', cost_usd: NaN },
+    ])).toBe(4)
+  })
+  it('sólo NaN es null', () => {
+    expect(averageDailySpend([{ day: '2026-11-01', cost_usd: NaN }])).toBeNull()
+  })
 })
 
 describe('averageDailyDrop', () => {
-  it('promedia las bajadas entre fotos', () => {
+  it('promedia la bajada por día entre fotos diarias', () => {
     expect(averageDailyDrop([
       { captured_at: '2026-11-01T00:00:00Z', balance_usd: 20 },
       { captured_at: '2026-11-02T00:00:00Z', balance_usd: 18 },
@@ -46,10 +55,33 @@ describe('averageDailyDrop', () => {
       { captured_at: '2026-11-04T00:00:00Z', balance_usd: 23 },
     ])).toBe(2)
   })
-  it('ordena por captured_at antes de calcular', () => {
+  it('fotos separadas 2 días: bajada 4 da 2 por día, no 4', () => {
     expect(averageDailyDrop([
-      { captured_at: '2026-11-02T00:00:00Z', balance_usd: 18 },
       { captured_at: '2026-11-01T00:00:00Z', balance_usd: 20 },
+      { captured_at: '2026-11-03T00:00:00Z', balance_usd: 16 },
+    ])).toBe(2)
+  })
+  it('par con el mismo instante se descarta', () => {
+    expect(averageDailyDrop([
+      { captured_at: '2026-11-01T00:00:00Z', balance_usd: 20 },
+      { captured_at: '2026-11-01T00:00:00Z', balance_usd: 15 },
+      { captured_at: '2026-11-02T00:00:00Z', balance_usd: 13 },
+    ])).toBe(2)
+  })
+  it('ordena por captured_at antes de calcular (varios pares desordenados)', () => {
+    expect(averageDailyDrop([
+      { captured_at: '2026-11-03T00:00:00Z', balance_usd: 16 },
+      { captured_at: '2026-11-01T00:00:00Z', balance_usd: 20 },
+      { captured_at: '2026-11-04T00:00:00Z', balance_usd: 25 },
+      { captured_at: '2026-11-02T00:00:00Z', balance_usd: 18 },
+    ])).toBe(2)
+  })
+  it('ignora fotos con saldo NaN o fecha no parseable', () => {
+    expect(averageDailyDrop([
+      { captured_at: '2026-11-01T00:00:00Z', balance_usd: 20 },
+      { captured_at: '2026-11-02T00:00:00Z', balance_usd: NaN },
+      { captured_at: '2026-11-03T00:00:00Z', balance_usd: 16 },
+      { captured_at: 'no-es-fecha', balance_usd: 10 },
     ])).toBe(2)
   })
   it('con menos de 2 fotos es null', () => {

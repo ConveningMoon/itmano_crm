@@ -6,34 +6,48 @@
 // super_admin menos el gasto registrado desde entonces. Por eso el ritmo también
 // sale de datos que el CRM controla (fotos del saldo o gasto diario).
 
+const DAY_MS = 86_400_000
+
 /** Saldo por debajo de esto dispara alerta sin importar el ritmo. */
 export const AI_BALANCE_LOW_USD = 5
 /** Días de saldo por debajo de los que dispara alerta. */
 export const AI_BALANCE_LOW_DAYS = 3
 
 /** Gasto diario promedio. Un día sin registros cuenta como cero: si no se
- *  promediara así, un mes con días quietos parecería más caro de lo que es. */
+ *  promediara así, un mes con días quietos parecería más caro de lo que es.
+ *  Los días con costo no finito se descartan antes de promediar. */
 export function averageDailySpend(days: { day: string; cost_usd: number }[]): number | null {
-  if (days.length === 0) return null
-  const total = days.reduce((sum, d) => sum + d.cost_usd, 0)
-  return total / days.length
+  const valid = days.filter(d => Number.isFinite(d.cost_usd))
+  if (valid.length === 0) return null
+  const total = valid.reduce((sum, d) => sum + d.cost_usd, 0)
+  return total / valid.length
 }
 
-/** Bajada promedio del saldo entre fotos consecutivas. Una subida es una recarga,
- *  no un ahorro: ese par se excluye del promedio en vez de contarse como cero,
- *  porque contarlo como cero diluiría el ritmo real de gasto. */
+/** Ritmo de bajada del saldo por día, a partir de fotos que pueden caer en días
+ *  salteados o repetirse. Se divide la bajada total entre los días reales que
+ *  cubren esos pares, no entre el número de pares: un par de 2 días con bajada
+ *  de 4 es 2 por día, no 4.
+ *  - Una subida es una recarga: ese par se excluye (ni bajada ni días).
+ *  - Un par con el mismo instante (o desordenado hacia atrás) no tiene tiempo
+ *    transcurrido y se descarta.
+ *  - Fotos con saldo no finito o fecha no parseable se ignoran.
+ *  Devuelve null si no queda ningún par válido. */
 export function averageDailyDrop(snapshots: { captured_at: string; balance_usd: number }[]): number | null {
-  if (snapshots.length < 2) return null
-  const sorted = [...snapshots].sort((a, b) => Date.parse(a.captured_at) - Date.parse(b.captured_at))
-  let total = 0
-  let pairs = 0
-  for (let i = 1; i < sorted.length; i++) {
-    const drop = sorted[i - 1].balance_usd - sorted[i].balance_usd
+  const valid = snapshots
+    .map(s => ({ t: Date.parse(s.captured_at), balance: s.balance_usd }))
+    .filter(s => Number.isFinite(s.t) && Number.isFinite(s.balance))
+    .sort((a, b) => a.t - b.t)
+  let totalDrop = 0
+  let totalDays = 0
+  for (let i = 1; i < valid.length; i++) {
+    const elapsedDays = (valid[i].t - valid[i - 1].t) / DAY_MS
+    if (elapsedDays <= 0) continue
+    const drop = valid[i - 1].balance - valid[i].balance
     if (drop < 0) continue
-    total += drop
-    pairs++
+    totalDrop += drop
+    totalDays += elapsedDays
   }
-  return pairs === 0 ? null : total / pairs
+  return totalDays === 0 ? null : totalDrop / totalDays
 }
 
 /** Días que alcanza el saldo al ritmo dado. Sin ritmo (null o 0) no hay forma de
