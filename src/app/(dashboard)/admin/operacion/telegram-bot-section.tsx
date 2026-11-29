@@ -43,7 +43,7 @@ export async function TelegramBotSection({ userId, role, guard }: {
             <SettingsRow label="URL registrada">
               <span>
                 {registered || 'Sin webhook registrado'}
-                {match && <> · {match === 'coincide' ? 'URL registrada coincide' : 'URL registrada no coincide'} con la esperada</>}
+                {match && <> · {match} con la esperada</>}
               </span>
             </SettingsRow>
             <SettingsRow label="Updates pendientes">

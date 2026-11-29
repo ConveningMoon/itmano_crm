@@ -319,6 +319,13 @@ Configuración → Telegram; el super_admin también desde `/admin/operacion`.
 `provisionOwner` ya no pide chat ID. Los agentes sin login no reciben Telegram:
 sus avisos van al owner.
 
+El super_admin conectado recibe las alertas de plataforma
+(`platform-alerts.ts`, crons de operación y crédito de IA), las solicitudes de
+`platform-requests.ts` y su propio aviso de prueba; no recibe los avisos de los
+tenants (leads, respuestas, eventos, equipo, cuenta), que sólo van al agente
+asignado y a los `agent_owner` de cada tenant. Silenciar grupos o el alcance no
+afecta a las alertas de plataforma.
+
 - **Conexión:** `createTelegramLink()` (`settings/telegram-actions.ts`) crea un
   token de 32 bytes (base64url, 43 caracteres), de un solo uso y 10 minutos;
   sólo se guarda su sha256 en `telegram_link_tokens`. Devuelve
