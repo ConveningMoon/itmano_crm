@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { hashLinkToken } from '@/lib/services/telegram-link'
 
 const consume = vi.fn()
@@ -24,6 +24,7 @@ interface Fixture {
   tokenRow: { user_id: string; used_at: string | null } | null
   profiles: Record<string, { tenant_id: string | null; telegram_chat_id: string | null }>
   tenants: Record<string, { name: string }>
+  updateError?: boolean
 }
 let fx: Fixture
 let touched: string[]
@@ -37,7 +38,11 @@ function builder(table: string) {
   chain.update = (v: unknown) => { st.upd = v; return chain }
   chain.eq = (c: string, v: unknown) => { st.eq[c] = v; return chain }
   const resolve = () => {
-    if (st.upd) { updates.push({ table, values: st.upd, id: st.eq.id }); return { data: null, error: null } }
+    if (st.upd) {
+      if (fx.updateError) return { data: null, error: { message: 'boom' } }
+      updates.push({ table, values: st.upd, id: st.eq.id })
+      return { data: fx.profiles[String(st.eq.id)] ?? null, error: null }
+    }
     if (table === 'telegram_link_tokens') return { data: fx.tokenRow, error: null }
     if (table === 'user_profiles') return { data: fx.profiles[String(st.eq.id)] ?? null, error: null }
     if (table === 'tenants') return { data: fx.tenants[String(st.eq.id)] ?? null, error: null }
@@ -68,6 +73,8 @@ function req(body: unknown, secret?: string) {
   }) as never
 }
 
+afterEach(() => { vi.unstubAllEnvs() })
+
 describe('ruta del webhook de Telegram', () => {
   it('route: 503 sin secreto', async () => {
     vi.stubEnv('TELEGRAM_WEBHOOK_SECRET', '')
@@ -92,7 +99,31 @@ describe('ruta del webhook de Telegram', () => {
   })
 })
 
+describe('ruta: excepciones', () => {
+  it('route: 200 vacío cuando el handler lanza, sin filtrar el mensaje', async () => {
+    rate.mockRejectedValue(new Error('detalle-interno'))
+    const res = await POST(req(msg('/stop'), 's3cret'))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('')
+  })
+})
+
 describe('handleTelegramUpdate', () => {
+  it('perfil que no se puede actualizar tras consumir el token responde invalidLink', async () => {
+    consume.mockResolvedValue({ userId: 'u1' })
+    fx.updateError = true
+    const r = await handleTelegramUpdate(db, msg(`/start ${TOKEN}`))
+    expect(r?.text).toBe(TELEGRAM_COPY.invalidLink)
+  })
+
+  it('my_chat_member con status member no limpia el chat', async () => {
+    const r = await handleTelegramUpdate(db, {
+      my_chat_member: { chat: { id: 555, type: 'private' }, new_chat_member: { status: 'member' } },
+    })
+    expect(clear).not.toHaveBeenCalled()
+    expect(r).toBeNull()
+  })
+
   it('start con token válido guarda el chat en el perfil del dueño del token y responde linked(nombre del tenant)', async () => {
     consume.mockResolvedValue({ userId: 'u1' })
     fx.profiles.u1 = { tenant_id: 't1', telegram_chat_id: '555' }

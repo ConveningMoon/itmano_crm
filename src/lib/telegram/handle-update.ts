@@ -38,20 +38,21 @@ async function linkChat(db: AdminDb, chat: PrivateChat, token: string): Promise<
   const consumed = await consumeLinkToken(db, tokenHash)
 
   if (consumed) {
-    const { error } = await db
+    // El propio UPDATE devuelve tenant_id: sin lectura extra en serie. Sólo un
+    // tenant_id null explícito es "plataforma"; cualquier fallo o fila ausente
+    // cae a "tu equipo" para no tratar a un agente como super_admin.
+    const { data: profile, error } = await db
       .from('user_profiles')
       .update({ telegram_chat_id: chatId, telegram_linked_at: new Date().toISOString() })
       .eq('id', consumed.userId)
+      .select(columns('user_profiles', ['tenant_id']))
+      .maybeSingle()
     if (error) {
       console.error(JSON.stringify({ service: 'telegram-webhook', op: 'link_profile', error: error.message }))
       return reply(chat.id, TELEGRAM_COPY.invalidLink)
     }
-    const { data: profile } = await db
-      .from('user_profiles')
-      .select(columns('user_profiles', ['tenant_id']))
-      .eq('id', consumed.userId)
-      .maybeSingle()
-    const tenantId = (profile as { tenant_id: string | null } | null)?.tenant_id ?? null
+    if (!profile) return reply(chat.id, TELEGRAM_COPY.linked('tu equipo'))
+    const tenantId = (profile as unknown as { tenant_id: string | null }).tenant_id
     if (!tenantId) return reply(chat.id, TELEGRAM_COPY.linkedPlatform)
     const { data: tenant } = await db
       .from('tenants')
