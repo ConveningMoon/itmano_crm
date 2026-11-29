@@ -56,8 +56,10 @@ antes de que se acabe, no cuando la IA falla para todos los clientes.
   documenta un campo de costo.
 - Las imágenes de referencia se suben por `/media/upload/binary` de WaveSpeed
   (sólo acepta URLs).
-- **Nunca se ha ejecutado una generación real con WaveSpeed:** vigilar el
-  primer uso real.
+- **Prueba real de WaveSpeed (2026-11-29, local, ~$0.08):** texto a imagen
+  (`google/nano-banana/text-to-image`, ~25 s) y edición con referencia subida
+  por `/media/upload/binary` (`google/nano-banana/edit`, ~26 s), ambas
+  correctas. Falta ver el flujo completo en la app (portada y Estudio).
 
 ## Pasos de Dylan
 
@@ -65,13 +67,17 @@ Orden obligatorio:
 
 1. ✅ La migración de la fase a producción (aplicada el 2026-11-29; advisors
    sin avisos nuevos).
-2. Cargar `WAVESPEED_API_KEY` en Vercel **producción y preview ANTES de
+2. ✅ (2026-11-29, `itmano-crm` e `itmano-crm-sandbox`) Cargar `WAVESPEED_API_KEY` en Vercel **producción y preview ANTES de
    fusionar**: sin ella las portadas de newsletter de los tenants fallan desde
    el primer despliegue. Crear la llave en WaveSpeed y cargarla con
    `vercel env add WAVESPEED_API_KEY production|preview --project itmano-crm --scope james-dylans-projects --sensitive`.
 3. Fusionar el PR.
-4. Una prueba real en preview (~$0.10 en total): una portada de newsletter
-   (texto a imagen) y una pieza del Estudio con referencia (edición + subida).
+4. ✅ Prueba real de la integración (local, 2026-11-29). Pendiente: una
+   portada de newsletter y una pieza del Estudio en la app tras desplegar.
+   En sandbox el Magic Link usa el SMTP por defecto de Supabase (pocos
+   correos por hora): para entrar a una preview hace falta que sus URLs estén
+   en Redirect URLs (`https://*-james-dylans-projects.vercel.app/**`, ya
+   añadido) y no agotar el tope de correos.
 5. Sólo entonces quitar `GOOGLE_AI_API_KEY` y `GEMINI_IMAGE_MODEL` de Vercel.
 6. `ANTHROPIC_ADMIN_API_KEY` sólo en producción:
    `vercel env add ANTHROPIC_ADMIN_API_KEY production --project itmano-crm --scope james-dylans-projects --sensitive`
