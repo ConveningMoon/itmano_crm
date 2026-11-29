@@ -86,6 +86,17 @@ function toRecipient(row: ProfileRow, ownAgentId: string | null): RecipientProfi
   }
 }
 
+// Un fallo de lectura se registra pero no cambia el reparto: ese destinatario
+// queda fuera y, si no queda ninguno, la notificación se marca como hoy.
+type RecipientQuery = 'agent' | 'agent_profile' | 'owners' | 'owner_agents'
+
+function logReadFailure(query: RecipientQuery, error: { message: string } | null): void {
+  if (!error) return
+  console.error(JSON.stringify({
+    service: 'notifications-dispatch', path: 'recipients_read_failed', query, error: error.message,
+  }))
+}
+
 async function resolveChatIds(
   db: AdminDb,
   tenantId: string,
@@ -101,35 +112,39 @@ async function resolveChatIds(
 
 async function resolveAgentUser(db: AdminDb, agentId: string | null): Promise<RecipientProfile | null> {
   if (!agentId) return null
-  const { data: agentRow } = await db
+  const { data: agentRow, error: agentError } = await db
     .from('agents')
     .select(columns('agents', ['user_id']))
     .eq('id', agentId)
     .maybeSingle()
+  logReadFailure('agent', agentError)
   const userId = (agentRow as { user_id: string | null } | null)?.user_id
   if (!userId) return null
-  const { data: profile } = await db
+  const { data: profile, error: profileError } = await db
     .from('user_profiles')
     .select(PROFILE_COLUMNS)
     .eq('id', userId)
     .maybeSingle()
+  logReadFailure('agent_profile', profileError)
   return profile ? toRecipient(profile as unknown as ProfileRow, agentId) : null
 }
 
 async function resolveOwners(db: AdminDb, tenantId: string): Promise<RecipientProfile[]> {
-  const { data: ownerRows } = await db
+  const { data: ownerRows, error: ownersError } = await db
     .from('user_profiles')
     .select(PROFILE_COLUMNS)
     .eq('tenant_id', tenantId)
     .eq('role', 'agent_owner')
+  logReadFailure('owners', ownersError)
   const owners = (ownerRows ?? []) as unknown as ProfileRow[]
   if (owners.length === 0) return []
 
-  const { data: agentRows } = await db
+  const { data: agentRows, error: ownerAgentsError } = await db
     .from('agents')
     .select(columns('agents', ['id', 'user_id']))
     .eq('tenant_id', tenantId)
     .in('user_id', owners.map(o => o.id))
+  logReadFailure('owner_agents', ownerAgentsError)
   const agentByUser = new Map<string, string>()
   for (const a of (agentRows ?? []) as unknown as { id: string; user_id: string | null }[]) {
     if (a.user_id) agentByUser.set(a.user_id, a.id)
