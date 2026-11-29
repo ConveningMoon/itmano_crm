@@ -16,9 +16,10 @@ import { pageMetadata } from '@/lib/routing/page-titles'
 export const metadata = pageMetadata('/studio')
 
 // La generación encadena Claude (dirección de escena) + Nano Banana (la escena)
-// + sharp (la composición) en una sola invocación. El sondeo de WaveSpeed tiene su
-// propio timeout para abortar limpio antes de este límite.
-export const maxDuration = 120
+// + sharp (la composición) en una sola invocación (las Server Actions heredan
+// este límite). El sondeo de WaveSpeed corta a los 120 s, así que se deja
+// margen para la dirección de escena, la descarga, la composición y la subida.
+export const maxDuration = 300
 
 // Estudio — imágenes de marketing. Fase de prueba, solo ITMANO:
 // los roles de tenant ven el teaser. Guardado server-side por canUseStudio.

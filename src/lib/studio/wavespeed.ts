@@ -92,9 +92,19 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
   }
 }
 
-// Petición autenticada con reintento ante transitorios (429 y 5xx) del mismo
-// endpoint. Los errores de saldo y el resto de 4xx se propagan de inmediato.
-async function request(url: string, init: RequestInit, timeoutMs = 30_000): Promise<Response> {
+interface RetryPolicy {
+  /** Reintentos ante 429 (throttle: la petición no se procesó). */
+  on429: number
+  /** Reintentos ante 5xx. En el ENVÍO es 0: WaveSpeed pide no reenviar una
+   *  petición sin id de tarea, porque pudo crearse (y cobrarse) igualmente. */
+  on5xx: number
+}
+const RETRY_ALL: RetryPolicy = { on429: MAX_TRANSIENT_RETRIES, on5xx: MAX_TRANSIENT_RETRIES }
+const RETRY_NONE: RetryPolicy = { on429: 0, on5xx: 0 }
+
+// Petición autenticada con reintento ante transitorios del mismo endpoint según
+// `retry`. Los errores de saldo y el resto de 4xx se propagan de inmediato.
+async function request(url: string, init: RequestInit, timeoutMs = 30_000, retry: RetryPolicy = RETRY_ALL): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     const res = await fetchWithTimeout(url, {
       ...init,
@@ -103,7 +113,8 @@ async function request(url: string, init: RequestInit, timeoutMs = 30_000): Prom
     if (res.ok) return res
     const body = (await res.text()).slice(0, 300)
     if (isWaveSpeedCreditError(res.status, body)) throw creditFailure(body)
-    if ((res.status === 429 || res.status >= 500) && attempt < MAX_TRANSIENT_RETRIES) {
+    const allowed = res.status === 429 ? retry.on429 : res.status >= 500 ? retry.on5xx : 0
+    if (attempt < allowed) {
       await sleep(1500 * (attempt + 1))
       continue
     }
@@ -111,6 +122,10 @@ async function request(url: string, init: RequestInit, timeoutMs = 30_000): Prom
   }
 }
 
+// Se usa el endpoint de subida "legacy" (multipart, una sola petición, 100 MB)
+// y no `/media/uploads` (dos pasos, 200 MB, el recomendado para integraciones
+// nuevas) porque las referencias del Estudio son PNG de pocos MB y así no hay
+// URL prefirmada que expire entre pasos. Migrar si WaveSpeed retira el legacy.
 async function uploadReference(ref: { data: Buffer; mimeType: string }, i: number): Promise<string> {
   const ext = ref.mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png'
   const form = new FormData()
@@ -155,25 +170,29 @@ export async function generateImage(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  })
+  }, 30_000, { on429: MAX_TRANSIENT_RETRIES, on5xx: 0 })
   const id = unwrap(await submit.json().catch(() => null)).id
   if (typeof id !== 'string' || !id) throw new WaveSpeedError('WaveSpeed no devolvió el id de la tarea')
 
   let interval = opts.pollIntervalMs ?? 1500
   for (;;) {
-    if (Date.now() - startedAt > pollTimeout) {
-      throw new WaveSpeedError(`WaveSpeed tardó más de ${Math.round(pollTimeout / 1000)}s en generar la imagen (tarea ${id}). Intenta de nuevo.`)
-    }
+    const timedOut = () => new WaveSpeedError(`WaveSpeed tardó más de ${Math.round(pollTimeout / 1000)}s en generar la imagen (tarea ${id}). Intenta de nuevo.`)
+    if (Date.now() - startedAt >= pollTimeout) throw timedOut()
     await sleep(interval)
     interval = Math.min(Math.round(interval * 1.4), 5000)
+    // Se revisa de nuevo tras dormir y cada sondeo no puede pasar del tiempo
+    // que queda: el total nunca excede `pollTimeout` por mucho.
+    const remaining = pollTimeout - (Date.now() - startedAt)
+    if (remaining <= 0) throw timedOut()
 
     let res: Response
     try {
-      res = await request(`${BASE}/predictions/${encodeURIComponent(id)}/result`, { method: 'GET' }, 20_000)
+      res = await request(`${BASE}/predictions/${encodeURIComponent(id)}/result`, { method: 'GET' }, Math.min(20_000, remaining), RETRY_NONE)
     } catch (e) {
-      // 502/504 y cortes de red al sondear son temporales (no se reenvía la
-      // tarea: ya existe y está cobrada). Los errores de saldo/auth sí cortan.
-      if (e instanceof WaveSpeedError && /\((502|504)\)|no respondió a tiempo|No se pudo contactar/.test(e.message)) continue
+      // 429/5xx y cortes de red al sondear son temporales (no se reenvía la
+      // tarea: ya existe y está cobrada): se sigue sondeando hasta el límite.
+      // Los errores de saldo/auth sí cortan.
+      if (e instanceof WaveSpeedError && /\((429|500|502|503|504)\)|no respondió a tiempo|No se pudo contactar/.test(e.message)) continue
       throw e
     }
     const task = unwrap(await res.json().catch(() => null))
@@ -184,6 +203,8 @@ export async function generateImage(
       if (typeof out !== 'string' || !out) {
         throw new WaveSpeedError('La respuesta de imagen no contenía datos (posible bloqueo de seguridad del prompt)')
       }
+      // Si la descarga falla, la tarea ya está cobrada por WaveSpeed pero no se
+      // registra gasto (sólo se registra tras un éxito): sub-conteo aceptado.
       const img = await fetchWithTimeout(out, { method: 'GET' }, 30_000)
       if (!img.ok) throw new WaveSpeedError(`No se pudo descargar la imagen generada (${img.status})`)
       const model = `wavespeed/${modelId}`

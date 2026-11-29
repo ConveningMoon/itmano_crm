@@ -90,6 +90,23 @@ describe('generateImage', () => {
     expect(polls).toBe(3)
   })
 
+  it('502 al ENVIAR: una sola petición POST (no se reenvía) y error claro', async () => {
+    mockFetch(() => new Response('bad gateway', { status: 502 }))
+    await expect(generateImage('x', [], fast)).rejects.toThrow(/WaveSpeed falló \(502\)/)
+    expect(calls.filter(c => c.init?.method === 'POST')).toHaveLength(1)
+    expect(report).not.toHaveBeenCalled()
+  })
+
+  it('503 al sondear: sigue sondeando hasta completar', async () => {
+    let polls = 0
+    mockFetch((url, init) => {
+      if (url.endsWith('/result')) return ++polls < 2 ? new Response('unavailable', { status: 503 }) : done()
+      return happy(url, init)
+    })
+    await expect(generateImage('x', [], fast)).resolves.toBeTruthy()
+    expect(polls).toBe(2)
+  })
+
   it('timeout del sondeo: error claro, sin alerta de crédito', async () => {
     mockFetch((url, init) => url.endsWith('/result') ? json({ data: { status: 'processing' } }) : happy(url, init))
     const p = generateImage('x', [], { timeoutMs: 30, pollIntervalMs: 5 })
