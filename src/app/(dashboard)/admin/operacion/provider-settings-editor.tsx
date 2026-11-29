@@ -10,9 +10,11 @@ import type { ProviderSettingRow } from '@/lib/ops/model'
 
 type Field = keyof Omit<ProviderSettingInput, 'key'>
 
-const FIELDS_BY_KIND: Record<'resend' | 'ai' | 'supabase' | 'other', Field[]> = {
+const FIELDS_BY_KIND: Record<'resend' | 'ai' | 'wavespeed' | 'supabase' | 'other', Field[]> = {
   resend:   ['plan', 'monthly_cost_usd', 'daily_quota', 'monthly_quota', 'domain_slots', 'renews_on', 'key_expires_on'],
   ai:       ['monthly_budget_usd', 'balance_usd', 'key_expires_on'],
+  // WaveSpeed: el saldo real se lee por API cada día, no se anota a mano.
+  wavespeed: ['monthly_budget_usd', 'key_expires_on'],
   supabase: ['plan', 'monthly_cost_usd', 'last_backup_on', 'renews_on'],
   other:    ['plan', 'monthly_cost_usd', 'renews_on', 'key_expires_on'],
 }
@@ -36,7 +38,8 @@ const DATES: Field[] = ['renews_on', 'key_expires_on', 'last_backup_on']
 
 function kindOf(key: string): keyof typeof FIELDS_BY_KIND {
   if (key.startsWith('resend_')) return 'resend'
-  if (key === 'anthropic' || key === 'google_ai') return 'ai'
+  if (key === 'anthropic') return 'ai'
+  if (key === 'wavespeed') return 'wavespeed'
   if (key === 'supabase') return 'supabase'
   return 'other'
 }

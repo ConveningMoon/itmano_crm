@@ -64,7 +64,7 @@ function toSetting(r: Record<string, unknown>): ProviderSettingRow {
 }
 
 const EMPTY_TOTALS: PlatformTotals = { db_bytes: 0, storage: {}, emails: {}, domains: {}, ai_month: {} }
-const AI_PROVIDERS: AiProviderKey[] = ['anthropic', 'google_ai']
+const AI_PROVIDERS: AiProviderKey[] = ['anthropic']
 
 export const getPlatformOpsInput = cache(async (): Promise<OpsInput & { recentAlerts: RecentAlert[] }> => {
   const db = createAdminClient()

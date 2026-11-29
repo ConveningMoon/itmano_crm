@@ -9,6 +9,7 @@
 import { PLANS, PARTNER_SEAT } from '@/lib/plans'
 import type { BillingCycle, SubscriptionPlan, SubscriptionStatus } from '@/lib/subscriptions'
 import { OPS_JOBS, OPS_JOB_IDS, staleAfterMs, type OpsJobId } from '@/lib/ops/jobs'
+import { averageDailyDrop, averageDailySpend, daysLeft, isBalanceLow } from '@/lib/ops/ai-balance'
 import { parseQuotaStatus, quotaRemaining, type QuotaKind } from '@/lib/email/quota'
 
 // ─── Entradas ────────────────────────────────────────────────────────────────
@@ -38,7 +39,7 @@ export interface PlatformTotals {
 }
 
 export type ResendAccountKey = 'itmano' | 'aj'
-export type AiProviderKey = 'anthropic' | 'google_ai'
+export type AiProviderKey = 'anthropic' | 'wavespeed'
 
 export interface ProviderSettingRow {
   key:                 string
@@ -159,6 +160,10 @@ export interface ProviderCard {
   facts:    { label: string; value: string }[]
   status:   GaugeStatus
   notes:    string | null
+  /** Saldo de IA con el que se decide la alerta de saldo bajo (sólo con saldo conocido). */
+  aiBalance?: { balanceUsd: number; days: number | null; low: boolean }
+  /** Conciliación de Anthropic sumada sobre los días con factura leída. */
+  reconcile?: { billed: number; recorded: number; days: number; gap: boolean }
 }
 
 function worst(statuses: GaugeStatus[]): GaugeStatus {
@@ -220,6 +225,32 @@ function daysInMonth(now: Date): number {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
 }
 
+/** Más allá de esto el ritmo es tan bajo que un número exacto no informa. */
+const DAYS_CAP = 90
+/** Una lectura de WaveSpeed más vieja que esto ya no cuenta como saldo actual. */
+const WAVESPEED_FRESH_MS = 36 * 3_600_000
+/** Diferencia facturado vs registrado que alerta: más de 20% y más de $1. */
+const RECONCILE_GAP_RATIO = 0.2
+const RECONCILE_GAP_USD = 1
+
+export function formatDaysLeft(days: number): string {
+  if (days > DAYS_CAP) return `más de ${DAYS_CAP} días`
+  return `≈ ${Math.max(Math.floor(days), 0)} días`
+}
+
+function reconcileOf(rows: OpsInput['anthropicReconcile']): ProviderCard['reconcile'] {
+  const read = rows.filter(r => r.billed !== null)
+  if (read.length === 0) return undefined
+  const billed = read.reduce((sum, r) => sum + Number(r.billed), 0)
+  const recorded = read.reduce((sum, r) => sum + r.recorded, 0)
+  const diff = Math.abs(billed - recorded)
+  return { billed, recorded, days: read.length, gap: diff > RECONCILE_GAP_USD && diff > billed * RECONCILE_GAP_RATIO }
+}
+
+function daysFact(days: number | null): { label: string; value: string } {
+  return { label: 'Días de saldo', value: days === null ? 'Sin ritmo de gasto reciente' : `${formatDaysLeft(days)} al ritmo de los últimos 7 días` }
+}
+
 function aiCard(input: OpsInput, provider: AiProviderKey, now: Date): ProviderCard {
   const s = settingFor(input.settings, provider)
   const month = Number(input.totals.ai_month[provider] ?? 0)
@@ -233,24 +264,50 @@ function aiCard(input: OpsInput, provider: AiProviderKey, now: Date): ProviderCa
   const projected = dayOfMonth > 0 ? (month / dayOfMonth) * daysInMonth(now) : month
   facts.push({ label: 'Proyección del mes', value: formatValue('usd', projected) })
 
-  if (s?.balance_usd != null && s.balance_recorded_at) {
-    const spent = Number(input.aiSpendSinceBalance[provider] ?? 0)
-    const remaining = Number(s.balance_usd) - spent
-    gauges.push(gauge({
-      id: 'balance_used', label: 'Saldo usado desde la última carga', value: spent, limit: Number(s.balance_usd),
-      unit: 'usd', period: 'none', provider, alertable: true,
-      hint: 'Saldo estimado: lo que anotaste al cargar crédito menos lo que registró el CRM desde entonces. La API del proveedor no expone el saldo.',
-    }))
-    facts.push({ label: 'Saldo estimado', value: formatValue('usd', Math.max(remaining, 0)) })
-    const perDay = dayOfMonth > 0 ? month / dayOfMonth : 0
-    if (perDay > 0) facts.push({ label: 'Alcanza para', value: `${Math.max(Math.floor(remaining / perDay), 0)} días al ritmo actual` })
+  let aiBalance: ProviderCard['aiBalance']
+  let reconcile: ProviderCard['reconcile']
+
+  if (provider === 'anthropic') {
+    if (s?.balance_usd != null && s.balance_recorded_at) {
+      const spent = Number(input.aiSpendSinceBalance.anthropic ?? 0)
+      const remaining = Number(s.balance_usd) - spent
+      // El saldo usado se ve pero no alerta: la alerta es la de saldo bajo.
+      gauges.push(gauge({
+        id: 'balance_used', label: 'Saldo usado desde la última carga', value: spent, limit: Number(s.balance_usd),
+        unit: 'usd', period: 'none', provider, alertable: false,
+        hint: 'Saldo estimado: lo que anotaste al cargar crédito menos lo que registró el CRM desde entonces. La API del proveedor no expone el saldo.',
+      }))
+      facts.push({ label: 'Saldo estimado', value: formatValue('usd', Math.max(remaining, 0)) })
+      const days = daysLeft(remaining, averageDailySpend(input.aiDailySpend.anthropic))
+      facts.push(daysFact(days))
+      aiBalance = { balanceUsd: remaining, days, low: isBalanceLow(remaining, days) }
+    } else {
+      facts.push({ label: 'Saldo estimado', value: 'Sin saldo anotado' })
+    }
+    reconcile = reconcileOf(input.anthropicReconcile)
+    if (reconcile) {
+      facts.push({
+        label: `Conciliación (${reconcile.days} días)`,
+        value: `Facturado ${formatValue('usd', reconcile.billed)} · registrado ${formatValue('usd', reconcile.recorded)}`,
+      })
+    }
   } else {
-    facts.push({ label: 'Saldo estimado', value: 'Sin saldo anotado' })
+    const latest = input.waveSpeedBalances.at(-1)
+    const age = latest ? now.getTime() - Date.parse(latest.captured_at) : Number.POSITIVE_INFINITY
+    if (latest && Number.isFinite(latest.balance_usd) && age <= WAVESPEED_FRESH_MS) {
+      const days = daysLeft(latest.balance_usd, averageDailyDrop(input.waveSpeedBalances))
+      facts.push({ label: 'Saldo', value: formatValue('usd', latest.balance_usd) })
+      facts.push(daysFact(days))
+      aiBalance = { balanceUsd: latest.balance_usd, days, low: isBalanceLow(latest.balance_usd, days) }
+    } else {
+      facts.push({ label: 'Saldo', value: 'No se pudo leer el saldo' })
+    }
   }
 
   return {
     key: provider, label: s?.label ?? provider, plan: s?.plan ?? null, monthlyCostUsd: s?.monthly_cost_usd ?? null,
     gauges, facts, status: worst(gauges.map(g => g.status)), notes: s?.notes ?? null,
+    ...(aiBalance && { aiBalance }), ...(reconcile && { reconcile }),
   }
 }
 
@@ -434,7 +491,7 @@ export function buildOpsModel(input: OpsInput, now: Date = new Date()): OpsModel
     resendCard(input, 'itmano'),
     resendCard(input, 'aj'),
     aiCard(input, 'anthropic', now),
-    aiCard(input, 'google_ai', now),
+    aiCard(input, 'wavespeed', now),
     supabaseCard(input),
     infoCard(input, 'vercel'),
     infoCard(input, 'paddle'),

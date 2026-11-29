@@ -54,6 +54,51 @@ describe('buildAlerts', () => {
   })
 })
 
+describe('alertas de saldo y conciliación de IA', () => {
+  const anth = (balance: number | null) => ({
+    ...settingsBase, key: 'anthropic', label: 'Anthropic', daily_quota: null, last_backup_at: null,
+    balance_usd: balance, balance_recorded_at: balance === null ? null : '2026-11-01T00:00:00Z',
+  })
+  const spendDays = (perDay: number) => Array.from({ length: 7 }, (_, i) => ({ day: `2026-11-${11 + i}`, cost_usd: perDay }))
+  const keysOf = (over: Partial<OpsInput>) => buildAlerts(buildOpsModel(input(over), NOW), NOW)
+
+  it('saldo $20 con gasto de $7 al día → quedan ~2 días → alerta del día', () => {
+    const a = keysOf({ settings: [anth(20)], aiDailySpend: { anthropic: spendDays(7) } })
+      .find(x => x.key === 'ai_balance_low.anthropic')!
+    expect(a).toMatchObject({ period: '2026-11-18', severity: 'warn' })
+    expect(a.message).toContain('Anthropic')
+    expect(a.message).toContain('≈ 2 días')
+  })
+
+  it('saldo $4 sin ritmo alerta; sin saldo anotado no alerta', () => {
+    expect(keysOf({ settings: [anth(4)] }).some(x => x.key === 'ai_balance_low.anthropic')).toBe(true)
+    expect(keysOf({ settings: [anth(null)] }).some(x => x.key === 'ai_balance_low.anthropic')).toBe(false)
+  })
+
+  it('no duplica la alerta de saldo con el gauge balance_used', () => {
+    const keys = keysOf({ settings: [anth(20)], aiSpendSinceBalance: { anthropic: 19 } }).map(x => x.key)
+    expect(keys.filter(k => k.includes('anthropic') && k.includes('balance'))).toEqual(['ai_balance_low.anthropic'])
+  })
+
+  it('WaveSpeed: saldo fresco bajo alerta; sin lectura no alerta', () => {
+    const snap = (iso: string, balance_usd: number) => ({ captured_at: iso, balance_usd })
+    const low = keysOf({ waveSpeedBalances: [snap('2026-11-18T06:00:00Z', 3)] })
+    expect(low.some(x => x.key === 'ai_balance_low.wavespeed')).toBe(true)
+    expect(keysOf({ waveSpeedBalances: [] }).some(x => x.key === 'ai_balance_low.wavespeed')).toBe(false)
+    // Lectura de hace 3 días: no es saldo actual.
+    expect(keysOf({ waveSpeedBalances: [snap('2026-11-15T06:00:00Z', 3)] }).some(x => x.key === 'ai_balance_low.wavespeed')).toBe(false)
+  })
+
+  it('conciliación: facturado 10 vs registrado 7 en 7 días alerta; 10 vs 9.5 no', () => {
+    const rec = (billed: number, recorded: number) => Array.from({ length: 7 }, (_, i) => ({
+      day: `2026-11-${11 + i}`, billed: i === 0 ? billed : 0, recorded: i === 0 ? recorded : 0,
+    }))
+    expect(keysOf({ anthropicReconcile: rec(10, 7) }).find(x => x.key === 'ai_reconcile_gap.anthropic'))
+      .toMatchObject({ period: '2026-11-18', severity: 'warn' })
+    expect(keysOf({ anthropicReconcile: rec(10, 9.5) }).some(x => x.key === 'ai_reconcile_gap.anthropic')).toBe(false)
+  })
+})
+
 describe('mensaje de Telegram y foto diaria', () => {
   it('escapa HTML (A&J) y separa urgentes de atención', () => {
     const text = alertsTelegramText([
