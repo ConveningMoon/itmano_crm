@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { requireWriteAccess } from '@/lib/auth/guards'
@@ -217,8 +218,7 @@ export async function generateEmailDraft(input: EmailAiInput): Promise<EmailAiRe
 
   let toolInput: Record<string, unknown>
   try {
-    const anthropic = new Anthropic()
-    const message = await anthropic.messages.create({
+    const message = await withAnthropicErrors('email_draft', a => a.messages.create({
       model: MODEL,
       max_tokens: 4000,
       // Thinking off con tool call forzado (mismo patrón que ai-property-intake).
@@ -226,7 +226,7 @@ export async function generateEmailDraft(input: EmailAiInput): Promise<EmailAiRe
       tools: [COMPOSE_TOOL],
       tool_choice: { type: 'tool', name: 'compose_email' },
       messages: [{ role: 'user', content: buildPrompt(enriched) }],
-    })
+    }))
 
     // Registro de uso (tokens + costo) — best-effort, nunca bloquea.
     await recordAiUsage({
@@ -506,7 +506,6 @@ export async function generateSequenceSteps(formData: FormData): Promise<Sequenc
 
   let emailsRaw: unknown
   try {
-    const anthropic = new Anthropic()
     const userContent: Anthropic.ContentBlockParam[] = []
     if (pdfBytes) {
       userContent.push({
@@ -516,7 +515,7 @@ export async function generateSequenceSteps(formData: FormData): Promise<Sequenc
     }
     userContent.push({ type: 'text', text: prompt })
 
-    const message = await anthropic.messages.create({
+    const message = await withAnthropicErrors('sequence_bootstrap', a => a.messages.create({
       model: MODEL,
       // Amplio: el doble-encoding ocasional del modelo (emails como string JSON)
       // casi duplica los tokens de salida; con holgura evitamos truncar.
@@ -525,7 +524,7 @@ export async function generateSequenceSteps(formData: FormData): Promise<Sequenc
       tools: [SEQUENCE_TOOL],
       tool_choice: { type: 'tool', name: 'compose_sequence' },
       messages: [{ role: 'user', content: userContent }],
-    })
+    }))
 
     // Registro de uso (tokens + costo) — best-effort, nunca bloquea. El PDF
     // adjunto es lo que dispara los requests caros (~14-20 ¢) — queda en metadata.

@@ -1,5 +1,6 @@
 import 'server-only'
 import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import {
   NewsletterContentSchema, NewsletterSourceSchema, NEWSLETTER_CONTENT_VERSION,
   CONTENT_LIMITS,
@@ -258,21 +259,18 @@ export async function draftEdition(args: {
     throw new Error('La investigación no dejó ninguna fuente utilizable.')
   }
 
-  const client = new Anthropic()
-
   // Streaming: una edición completa puede acercarse al techo de max_tokens y una
   // petición larga sin stream se arriesga al timeout HTTP del SDK. Con forced
   // tool use el bloque `tool_use` se acumula igual durante el stream;
   // `finalMessage()` lo entrega completo, no hay que reensamblarlo a mano.
-  const stream = client.messages.stream({
+  const response = await withAnthropicErrors('newsletter_draft', a => a.messages.stream({
     model:       MODEL,
     max_tokens:  16000,
     thinking:    { type: 'adaptive' },
     tools:       [buildTool()],
     tool_choice: { type: 'tool', name: 'write_edition' },
     messages:    [{ role: 'user', content: buildPrompt({ ...args, sources }) }],
-  })
-  const response = await stream.finalMessage()
+  }).finalMessage())
 
   // Desde aquí la llamada YA está cobrada: todo fallo sale con su gasto encima
   // para que el orquestador lo registre antes de devolver `{ ok: false }`. La

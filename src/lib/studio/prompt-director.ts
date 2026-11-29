@@ -1,5 +1,6 @@
 import 'server-only'
 import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import { styleDirection } from './styles'
 import { allowedZones } from './canvas'
 import { paletteHexes } from './palettes'
@@ -185,15 +186,14 @@ export async function directScene(params: { form: StudioForm; brand: StudioBrand
   if (!process.env.ANTHROPIC_API_KEY) throw new Error('Falta ANTHROPIC_API_KEY')
 
   const zones = allowedZones(params.form.aspect)
-  const anthropic = new Anthropic()
-  const message = await anthropic.messages.create({
+  const message = await withAnthropicErrors('studio_prompt', a => a.messages.create({
     model: DIRECTOR_MODEL,
     max_tokens: 1200,
     tools: [buildTool(zones)],
     tool_choice: { type: 'tool', name: 'direct_scene' },
     system: buildSystemPrompt(params.form, params.brand),
     messages: [{ role: 'user', content: buildUserPrompt(params.form) }],
-  })
+  }))
 
   const block = message.content.find(b => b.type === 'tool_use')
   if (!block || block.type !== 'tool_use') throw new Error('El director no devolvió la escena estructurada')

@@ -1,6 +1,7 @@
 'use server'
 
 import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { resolveTargetTenant } from '@/lib/auth/guards'
@@ -248,7 +249,6 @@ export async function generatePropertyFromPdf(
   }
 
   // ── Ask Claude to extract structured data from the PDF ───────────────────────
-  const anthropic = new Anthropic()
   const pdfBlock: Anthropic.DocumentBlockParam = {
     type: 'document',
     source: { type: 'base64', media_type: 'application/pdf', data: bytes.toString('base64') },
@@ -273,7 +273,7 @@ export async function generatePropertyFromPdf(
   // cinco fallos distintos del modelo, era la respuesta cortada. Sin stream,
   // subir el techo arriesga el timeout HTTP del SDK (mismo motivo que
   // `newsletters/ai/draft.ts`).
-  const extraer = (pensar: boolean) => anthropic.messages.stream({
+  const extraer = (pensar: boolean) => withAnthropicErrors('property_intake', a => a.messages.stream({
     model: MODEL,
     max_tokens: 24000,
     thinking: pensar ? { type: 'adaptive' } : { type: 'disabled' },
@@ -288,7 +288,7 @@ export async function generatePropertyFromPdf(
         ],
       },
     ],
-  })
+  }).finalMessage())
 
   try {
     // Y si alguna vez la API rechazara esa combinación, la extracción no puede
@@ -296,14 +296,14 @@ export async function generatePropertyFromPdf(
     // se factura, así que el reintento no cuesta la llamada perdida.
     let message: Anthropic.Message
     try {
-      message = await extraer(true).finalMessage()
+      message = await extraer(true)
     } catch (e) {
       if (!(e instanceof Anthropic.BadRequestError)) throw e
       console.error(JSON.stringify({
         service: 'ai-property-intake', path: 'thinking_rechazado',
         detail: e.message.slice(0, 300),
       }))
-      message = await extraer(false).finalMessage()
+      message = await extraer(false)
     }
 
     // Registro de uso (tokens + costo) — best-effort, nunca bloquea.
@@ -396,14 +396,14 @@ export async function generatePropertyFromPdf(
     }))
 
     try {
-      const retry = await anthropic.messages.create({
+      const retry = await withAnthropicErrors('property_intake', a => a.messages.create({
         model: MODEL,
         max_tokens: 4000,
         thinking: { type: 'adaptive' },
         tools: [buildFeaturesTool(insuficientes)],
         tool_choice: { type: 'tool', name: 'list_features' },
         messages: [{ role: 'user', content: [pdfBlock, { type: 'text', text: buildFeaturesPrompt(insuficientes) }] }],
-      })
+      }))
       await recordAiUsage({
         ...usageMeta,
         feature:  'property_intake',
