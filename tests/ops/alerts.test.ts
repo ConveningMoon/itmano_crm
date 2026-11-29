@@ -8,7 +8,7 @@ const NOW = new Date('2026-11-18T12:00:00Z')
 function input(over: Partial<OpsInput> = {}): OpsInput {
   return {
     usage: [], totals: { db_bytes: 0, storage: {}, emails: {}, domains: {}, ai_month: {} },
-    settings: [], tenants: [], heartbeats: [], aiSpendSinceBalance: {}, ...over,
+    settings: [], tenants: [], heartbeats: [], aiSpendSinceBalance: {}, aiDailySpend: { anthropic: [] }, waveSpeedBalances: [], anthropicReconcile: [], ...over,
   }
 }
 

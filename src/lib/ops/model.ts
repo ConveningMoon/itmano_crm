@@ -88,6 +88,12 @@ export interface OpsInput {
   heartbeats: HeartbeatRow[]
   /** Gasto registrado desde que se anotó el saldo de cada proveedor de IA. */
   aiSpendSinceBalance: Partial<Record<AiProviderKey, number>>
+  /** Gasto diario registrado por el CRM (últimos 7 días UTC completos, con ceros). */
+  aiDailySpend: { anthropic: { day: string; cost_usd: number }[] }
+  /** Fotos diarias del saldo real de WaveSpeed (últimos 7 días). */
+  waveSpeedBalances: { captured_at: string; balance_usd: number }[]
+  /** Conciliación de Anthropic: facturado (null si no se pudo leer) vs registrado. */
+  anthropicReconcile: { day: string; billed: number | null; recorded: number }[]
 }
 
 // ─── Indicadores ─────────────────────────────────────────────────────────────

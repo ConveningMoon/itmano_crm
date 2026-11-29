@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getPlatformOpsInput } from '@/lib/data/platform-ops'
 import { buildOpsModel, type OpsModel } from '@/lib/ops/model'
 import { buildAlerts } from '@/lib/ops/alerts'
+import { readAnthropicBilledDay, readWaveSpeedBalance } from '@/lib/services/provider-readings'
 import { alertsTelegramText, deliverPlatformAlerts } from '@/lib/services/platform-alerts'
 
 // La pasada diaria del panel de operación (cron /api/cron/platform-ops):
@@ -18,6 +19,8 @@ export interface PlatformOpsReport {
   alerts:   { candidates: number; new: number; delivered: boolean | null }
   purged:   boolean
   errors:   string[]
+  /** Lecturas externas que fallaron (saldo, facturación): no ponen 500 en el cron. */
+  warnings: string[]
 }
 
 export function snapshotRows(model: OpsModel) {
@@ -41,9 +44,64 @@ export function snapshotRows(model: OpsModel) {
 
 export { alertsTelegramText }
 
+type Db = ReturnType<typeof createAdminClient>
+type MetricRow = {
+  provider: string; metric: string; account: string | null; tenant_id: null
+  value: number; limit_value: null; unit: string
+}
+
+// Saldo real de WaveSpeed y conciliación del día UTC anterior de Anthropic
+// (facturado por la Admin API vs registrado en ai_usage_events). El día va en
+// `account` ('YYYY-MM-DD'). Sin el lado facturado no se guarda el registrado:
+// la conciliación necesita ambos.
+async function readProviders(db: Db, now: Date, report: PlatformOpsReport): Promise<void> {
+  const day = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10)
+  const fromErr = (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })
+  const [ws, billed, recorded] = await Promise.all([
+    readWaveSpeedBalance().catch(fromErr),
+    readAnthropicBilledDay(day).catch(fromErr),
+    (async () => {
+      const { data, error } = await db.rpc('ai_daily_spend', { p_provider: 'anthropic', p_days: 1 })
+      if (error) throw new Error(error.message)
+      const row = ((data ?? []) as { day: string; cost_usd: number }[]).find(r => String(r.day).slice(0, 10) === day)
+      return { ok: true as const, value: Number(row?.cost_usd ?? 0) }
+    })().catch(fromErr),
+  ])
+
+  const rows: MetricRow[] = []
+  if (ws.ok) {
+    rows.push({ provider: 'wavespeed', metric: 'balance_usd', account: null, tenant_id: null, value: ws.balanceUsd, limit_value: null, unit: 'usd' })
+  } else {
+    report.warnings.push(`wavespeed: saldo no disponible (${ws.reason})`)
+  }
+
+  if (billed.ok && recorded.ok) {
+    rows.push({ provider: 'anthropic', metric: 'billed_usd_day', account: day, tenant_id: null, value: billed.costUsd, limit_value: null, unit: 'usd' })
+    rows.push({ provider: 'anthropic', metric: 'recorded_usd_day', account: day, tenant_id: null, value: recorded.value, limit_value: null, unit: 'usd' })
+  } else if (!billed.ok) {
+    report.warnings.push(billed.reason === 'sin_llave'
+      ? 'anthropic: conciliación omitida (falta ANTHROPIC_ADMIN_API_KEY)'
+      : `anthropic: facturación no disponible (${billed.reason})`)
+  } else if (!recorded.ok) {
+    report.warnings.push(`anthropic: gasto registrado no disponible (${recorded.reason})`)
+  }
+
+  if (rows.length === 0) return
+  try {
+    const { error } = await db.from('platform_metrics').insert(rows)
+    if (error) throw error
+  } catch (err) {
+    report.errors.push(`readings: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOpsReport> {
   const db = createAdminClient()
-  const report: PlatformOpsReport = { metrics: 0, alerts: { candidates: 0, new: 0, delivered: null }, purged: false, errors: [] }
+  const report: PlatformOpsReport = { metrics: 0, alerts: { candidates: 0, new: 0, delivered: null }, purged: false, errors: [], warnings: [] }
+
+  // 0. Lecturas externas en paralelo, ANTES de armar el modelo para que vea el
+  //    saldo de hoy. Sus fallos son avisos, no errores.
+  await readProviders(db, now, report)
 
   const model = buildOpsModel(await getPlatformOpsInput(), now)
 

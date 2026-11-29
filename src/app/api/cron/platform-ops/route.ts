@@ -19,6 +19,10 @@ async function handler(request: Request): Promise<Response> {
       console.error(JSON.stringify({ service: 'platform-ops', errors: report.errors }))
       return NextResponse.json({ ok: false, report }, { status: 500 })
     }
+    // Las lecturas externas fallidas (saldo, facturación) son avisos: no ponen 500.
+    if (report.warnings.length > 0) {
+      console.warn(JSON.stringify({ service: 'platform-ops', warnings: report.warnings }))
+    }
     return NextResponse.json({ ok: true, report })
   } catch (err) {
     console.error(JSON.stringify({ service: 'platform-ops', error: err instanceof Error ? err.message : String(err) }))

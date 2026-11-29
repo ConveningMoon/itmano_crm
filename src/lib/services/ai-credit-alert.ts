@@ -18,7 +18,7 @@ const MAX_DETAIL = 200
 // entorno (una llave de WaveSpeed no tiene prefijo reconocible).
 const SECRET_ENV = ['WAVESPEED_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_ADMIN_API_KEY'] as const
 
-function sanitize(detail: string): string {
+export function sanitize(detail: string): string {
   let out = detail
   for (const name of SECRET_ENV) {
     const v = process.env[name]
