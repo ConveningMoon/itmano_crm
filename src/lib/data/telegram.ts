@@ -22,11 +22,16 @@ const PROFILE_COLUMNS = columns('user_profiles', [
 
 export async function getTelegramStatusFor(userId: string, role: TenantRole): Promise<TelegramStatus> {
   const db = createAdminClient()
-  const { data } = await db
+  // La clave de user_profiles es `id` (= auth.users.id); no tiene `user_id`.
+  const { data, error } = await db
     .from('user_profiles')
     .select(PROFILE_COLUMNS)
-    .eq('user_id', userId)
+    .eq('id', userId)
     .maybeSingle()
+  if (error) {
+    // Sin PII: ni el id del usuario ni el chat. La UI cae a "desconectado".
+    console.error(JSON.stringify({ service: 'telegram-status', error: error.message }))
+  }
 
   const row = data as {
     telegram_chat_id: string | null

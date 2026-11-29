@@ -27,8 +27,9 @@ const clearMock = clearTelegramChat as unknown as ReturnType<typeof vi.fn>
 
 interface Call { table: string; op: string; payload?: unknown; filters: Array<[string, unknown]> }
 
-// Cliente falso: registra cada operación con sus filtros; las lecturas devuelven `profile`.
-function fakeDb(profile: unknown = null) {
+// Cliente falso: registra cada operación con sus filtros; las lecturas devuelven
+// `profile` (o `readError` si se pasa).
+function fakeDb(profile: unknown = null, readError: { message: string } | null = null) {
   const calls: Call[] = []
   const db = {
     from(table: string) {
@@ -40,7 +41,7 @@ function fakeDb(profile: unknown = null) {
         update: (p: unknown) => { call.op = 'update'; call.payload = p; return chain },
         delete: () => { call.op = 'delete'; return chain },
         eq: (c: string, v: unknown) => { call.filters.push([c, v]); return chain },
-        maybeSingle: async () => ({ data: profile, error: null }),
+        maybeSingle: async () => (readError ? { data: null, error: readError } : { data: profile, error: null }),
         then: (res: (v: unknown) => unknown) => res({ data: null, error: null }),
       }
       return chain
@@ -118,6 +119,21 @@ describe('sendTelegramTest', () => {
     expect(rlMock).toHaveBeenCalledWith('u1', 'telegram-test', 3, 60)
   })
 
+  it('lee el chat de user_profiles por id (la tabla no tiene user_id)', async () => {
+    const calls = fakeDb({ telegram_chat_id: '99' })
+    sendMock.mockResolvedValue({ ok: true })
+    await sendTelegramTest()
+    const read = calls.find((c) => c.table === 'user_profiles')
+    expect(read?.filters).toEqual([['id', 'u1']])
+  })
+
+  it('un fallo de lectura no se confunde con "no conectado"', async () => {
+    fakeDb(null, { message: 'boom' })
+    const r = await sendTelegramTest()
+    expect(r).toEqual({ ok: false, error: 'No se pudo leer tu conexión de Telegram.' })
+    expect(sendMock).not.toHaveBeenCalled()
+  })
+
   it('con blocked desconecta', async () => {
     fakeDb({ telegram_chat_id: '99' })
     sendMock.mockResolvedValue({ ok: false, blocked: true })
@@ -152,7 +168,7 @@ describe('updateTelegramPreferences', () => {
 })
 
 describe('aislamiento y contexto', () => {
-  it('todas las escrituras filtran por el user_id de la sesión', async () => {
+  it('todas las operaciones filtran por el usuario de la sesión, con la columna de cada tabla', async () => {
     const calls = fakeDb({ telegram_chat_id: '99' })
     sendMock.mockResolvedValue({ ok: true })
     await createTelegramLink()
@@ -161,8 +177,29 @@ describe('aislamiento y contexto', () => {
     await sendTelegramTest()
     const writes = calls.filter((c) => c.op !== 'insert')
     expect(writes.length).toBeGreaterThan(0)
-    for (const c of writes) expect(c.filters).toContainEqual(['user_id', 'u1'])
+    // user_profiles se identifica por `id` (= auth.users.id); los tokens, por `user_id`.
+    const key: Record<string, string> = { user_profiles: 'id', telegram_link_tokens: 'user_id' }
+    for (const c of writes) {
+      expect(key[c.table]).toBeDefined()
+      expect(c.filters).toContainEqual([key[c.table], 'u1'])
+    }
+    expect(writes.some((c) => c.table === 'user_profiles')).toBe(true)
     expect(calls.filter((c) => c.op === 'insert').every((c) => (c.payload as { user_id: string }).user_id === 'u1')).toBe(true)
+  })
+
+  it('getTelegramStatus loguea un fallo de lectura sin PII y devuelve desconectado', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      fakeDb(null, { message: 'boom' })
+      const s = await getTelegramStatus()
+      expect(s).toMatchObject({ connected: false, linkedAt: null, muted: [], scope: 'team' })
+      expect(spy).toHaveBeenCalledTimes(1)
+      const logged = String(spy.mock.calls[0][0])
+      expect(JSON.parse(logged)).toEqual({ service: 'telegram-status', error: 'boom' })
+      expect(logged).not.toContain('u1')
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('getTelegramStatus funciona para super_admin sin tenant', async () => {

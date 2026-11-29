@@ -60,11 +60,13 @@ export async function sendTelegramTest(): Promise<Result> {
   if (!allowed) return { ok: false, error: 'Demasiados intentos. Espera un minuto.' }
 
   const db = createAdminClient()
-  const { data } = await db
+  const { data, error } = await db
     .from('user_profiles')
     .select(columns('user_profiles', ['telegram_chat_id']))
-    .eq('user_id', ctx.user_id)
+    .eq('id', ctx.user_id)
     .maybeSingle()
+  // Un fallo de lectura no es "no conectado": decirlo así haría reconectar en vano.
+  if (error) return { ok: false, error: 'No se pudo leer tu conexión de Telegram.' }
   const chatId = (data as { telegram_chat_id: string | null } | null)?.telegram_chat_id
   if (!chatId) return { ok: false, error: 'Telegram no está conectado.' }
 
@@ -84,7 +86,7 @@ export async function disconnectTelegram(): Promise<Result> {
   const upd = await db
     .from('user_profiles')
     .update({ telegram_chat_id: null, telegram_linked_at: null })
-    .eq('user_id', ctx.user_id)
+    .eq('id', ctx.user_id)
   if (upd.error) return { ok: false, error: 'No se pudo desconectar Telegram.' }
 
   // Un enlace pendiente no debe poder reconectar después de desconectar.
@@ -114,7 +116,7 @@ export async function updateTelegramPreferences(
   if (ctx.role === 'agent_owner' && parsed.data.scope) patch.telegram_scope = parsed.data.scope
 
   const db = createAdminClient()
-  const { error } = await db.from('user_profiles').update(patch).eq('user_id', ctx.user_id)
+  const { error } = await db.from('user_profiles').update(patch).eq('id', ctx.user_id)
   if (error) return { ok: false, error: 'No se pudieron guardar las preferencias.' }
   return { ok: true }
 }
