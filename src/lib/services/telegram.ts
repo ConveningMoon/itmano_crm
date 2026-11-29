@@ -35,13 +35,22 @@ async function callTelegram(method: string, body?: unknown): Promise<CallResult>
       body: JSON.stringify(body ?? {}),
     })
     const text = await res.text()
-    let json: TelegramEnvelope = {}
+    let json: TelegramEnvelope | null = null
     try { json = JSON.parse(text) as TelegramEnvelope } catch { /* cuerpo no JSON */ }
-    if (!res.ok || json.ok === false) {
+    if (!res.ok || json?.ok === false) {
       console.error(JSON.stringify({
         service: 'telegram', method, status: res.status, body: scrub(text, token).slice(0, 500),
       }))
-      return { ok: false, status: res.status, error: `telegram_${res.status}`, description: json.description }
+      return { ok: false, status: res.status, error: `telegram_${res.status}`, description: json?.description }
+    }
+    // Un 2xx sólo es éxito con el sobre de la Bot API ({ ok: true }). Un cuerpo
+    // no JSON (p. ej. un proxy) o sin `ok: true` no confirma nada.
+    if (json?.ok !== true) {
+      console.error(JSON.stringify({
+        service: 'telegram', method, status: res.status, error: 'invalid_response',
+        body: scrub(text, token).slice(0, 500),
+      }))
+      return { ok: false, status: res.status, error: 'telegram_invalid_response' }
     }
     return { ok: true, status: res.status, result: json.result }
   } catch (err) {

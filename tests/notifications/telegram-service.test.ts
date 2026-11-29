@@ -91,6 +91,26 @@ describe('servicio de Telegram', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('un 200 que no es JSON o sin ok:true cuenta como fallo en los cuatro métodos', async () => {
+    const cuerpos = [
+      () => new Response('<html>proxy</html>', { status: 200 }),
+      () => respuesta(200, { result: { username: 'itmano_bot', url: 'https://x.test/h' } }),
+      () => respuesta(200, { ok: 'true', result: true }),
+    ]
+    for (const cuerpo of cuerpos) {
+      vi.resetModules()
+      fetchMock.mockReset()
+      fetchMock.mockImplementation(async () => cuerpo())
+      const m = await import('@/lib/services/telegram')
+      expect(await m.sendTelegramMessage('1', 'x')).toEqual({ ok: false, error: 'telegram_invalid_response' })
+      expect(await m.getBotUsername()).toBeNull()
+      expect(await m.getTelegramWebhookInfo()).toEqual({ ok: false, error: 'telegram_invalid_response' })
+      expect(await m.setTelegramWebhook('https://x.test/h', 's')).toEqual({ ok: false, error: 'telegram_invalid_response' })
+    }
+    const logs = (console.error as unknown as ReturnType<typeof vi.fn>).mock.calls.flat().join(' ')
+    expect(logs).not.toContain('TOKEN_DE_PRUEBA')
+  })
+
   it('no loguea el token en errores de red', async () => {
     fetchMock.mockRejectedValue(new Error('fetch failed https://api.telegram.org/botTOKEN_DE_PRUEBA/getMe'))
     const { getBotUsername } = await import('@/lib/services/telegram')

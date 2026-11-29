@@ -19,7 +19,10 @@ function empty() {
 }
 
 export async function POST(request: NextRequest) {
-  const secret = process.env.TELEGRAM_WEBHOOK_SECRET
+  // Mismo trim que registerTelegramWebhook (admin/operacion/actions.ts): el
+  // secreto registrado en Telegram es el valor recortado, y un salto de línea
+  // pegado en la variable de entorno no debe rechazar cada entrega.
+  const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim()
   if (!secret) {
     console.error(JSON.stringify({ service: 'telegram-webhook', error: 'TELEGRAM_WEBHOOK_SECRET not configured' }))
     return new NextResponse(null, { status: 503 })

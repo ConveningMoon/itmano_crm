@@ -80,6 +80,14 @@ describe('ruta del webhook de Telegram', () => {
     vi.stubEnv('TELEGRAM_WEBHOOK_SECRET', '')
     expect((await POST(req(msg('/stop'), 's3cret'))).status).toBe(503)
   })
+  it('route: 503 con un secreto que sólo tiene espacios', async () => {
+    vi.stubEnv('TELEGRAM_WEBHOOK_SECRET', '  \n')
+    expect((await POST(req(msg('/stop'), 's3cret'))).status).toBe(503)
+  })
+  it('route: recorta el secreto igual que al registrarlo (salto de línea final)', async () => {
+    vi.stubEnv('TELEGRAM_WEBHOOK_SECRET', 's3cret\n')
+    expect((await POST(req(msg('/stop'), 's3cret'))).status).toBe(200)
+  })
   it('route: 401 con secreto incorrecto o ausente', async () => {
     expect((await POST(req(msg('/stop'), 'otro'))).status).toBe(401)
     expect((await POST(req(msg('/stop')))).status).toBe(401)
