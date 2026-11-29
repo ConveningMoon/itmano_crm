@@ -37,6 +37,25 @@ describe('creditAlertCandidate', () => {
     const c = creditAlertCandidate('anthropic', 'bad key sk-ant-api03-ABCdef123_456 and Bearer abc.def-123', new Date())
     expect(c.message).not.toMatch(/sk-ant|abc\.def/)
   })
+  it('redacta el valor exacto de las llaves del entorno', () => {
+    vi.stubEnv('WAVESPEED_API_KEY', 'wsk_live_ABCDEF123456')
+    vi.stubEnv('ANTHROPIC_ADMIN_API_KEY', 'admin-key-98765432')
+    const c = creditAlertCandidate('wavespeed', 'rejected wsk_live_ABCDEF123456 / admin-key-98765432', new Date())
+    expect(c.message).not.toContain('wsk_live_ABCDEF123456')
+    expect(c.message).not.toContain('admin-key-98765432')
+    vi.unstubAllEnvs()
+  })
+  it('no redacta valores de entorno cortos (<8)', () => {
+    vi.stubEnv('WAVESPEED_API_KEY', 'abc')
+    const c = creditAlertCandidate('wavespeed', 'sin saldo abc', new Date())
+    expect(c.message).toContain('sin saldo abc')
+    vi.unstubAllEnvs()
+  })
+  it('redacta "api key: valor" y "token=valor"', () => {
+    const c = creditAlertCandidate('wavespeed', 'bad api_key: zzz999 and token=qqq111 end', new Date())
+    expect(c.message).not.toMatch(/zzz999|qqq111/)
+    expect(c.message).toContain('end')
+  })
 })
 
 describe('reportAiCreditError', () => {

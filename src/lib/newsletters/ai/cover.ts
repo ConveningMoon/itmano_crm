@@ -1,7 +1,7 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { assertAiWithinLimit } from '@/lib/services/ai-limit'
-import { recordAiUsage, IMAGE_UNIT_COST_USD } from '@/lib/services/ai-usage'
+import { recordAiUsage } from '@/lib/services/ai-usage'
 import { getStudioBrand } from '@/lib/data/studio'
 import { directScene, DIRECTOR_MODEL } from '@/lib/studio/prompt-director'
 import { resolveBackground } from '@/lib/studio/background'
@@ -116,9 +116,9 @@ export async function generateCover(args: {
       tenantId: ctx.tenant_id,
       userId:   ctx.user_id,
       feature:  'newsletter_cover',
-      model:    bg.model ?? 'nano-banana',
+      model:    bg.model ?? 'wavespeed/unknown',
       usage:    {},
-      costUsdOverride: IMAGE_UNIT_COST_USD,
+      costUsdOverride: bg.costUsd,
       metadata: { step: 'image', title },
     })
 

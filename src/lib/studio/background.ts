@@ -1,11 +1,11 @@
 import 'server-only'
-import { generateImage } from './gemini'
+import { generateImage } from './wavespeed'
 import type { SourceMode } from './types'
 
 // ── De dónde sale el fondo ───────────────────────────────────────────────────
 // Tres orígenes según el modo:
 //   'photo'    → la foto real de la propiedad (sin IA, costo 0)
-//   'generate' → Nano Banana
+//   'generate' → Nano Banana (WaveSpeed)
 //   procedural → degradación: null, y el compositor pinta el fondo de marca
 //
 // NUNCA lanza: un fondo que falla degrada, no rompe. El texto es el dato que
@@ -15,6 +15,7 @@ export interface BackgroundResult {
   buffer:  Buffer | null
   source:  'generated' | 'photo' | 'procedural'
   model:   string | null
+  costUsd: number
   warning: string | null
 }
 
@@ -40,28 +41,28 @@ export async function resolveBackground(params: {
 }): Promise<BackgroundResult> {
   if (params.sourceMode === 'photo') {
     if (!params.photoUrl) {
-      return { buffer: null, source: 'procedural', model: null, warning: 'La propiedad no tiene foto disponible' }
+      return { buffer: null, source: 'procedural', model: null, costUsd: 0, warning: 'La propiedad no tiene foto disponible' }
     }
     try {
-      return { buffer: await downloadPhoto(params.photoUrl), source: 'photo', model: null, warning: null }
+      return { buffer: await downloadPhoto(params.photoUrl), source: 'photo', model: null, costUsd: 0, warning: null }
     } catch (e) {
       return {
-        buffer: null, source: 'procedural', model: null,
+        buffer: null, source: 'procedural', model: null, costUsd: 0,
         warning: `No se pudo descargar la foto: ${e instanceof Error ? e.message : 'error'}`,
       }
     }
   }
 
   if (!params.scenePrompt) {
-    return { buffer: null, source: 'procedural', model: null, warning: 'Sin prompt de escena' }
+    return { buffer: null, source: 'procedural', model: null, costUsd: 0, warning: 'Sin prompt de escena' }
   }
 
   try {
     const img = await generateImage(params.scenePrompt, params.references)
-    return { buffer: img.data, source: 'generated', model: img.model, warning: null }
+    return { buffer: img.data, source: 'generated', model: img.model, costUsd: img.costUsd, warning: null }
   } catch (e) {
     return {
-      buffer: null, source: 'procedural', model: null,
+      buffer: null, source: 'procedural', model: null, costUsd: 0,
       warning: e instanceof Error ? e.message : 'No se pudo generar la escena',
     }
   }

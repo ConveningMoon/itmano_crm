@@ -16,7 +16,7 @@ import { pageMetadata } from '@/lib/routing/page-titles'
 export const metadata = pageMetadata('/studio')
 
 // La generación encadena Claude (dirección de escena) + Nano Banana (la escena)
-// + sharp (la composición) en una sola invocación. Los fetch a Gemini tienen su
+// + sharp (la composición) en una sola invocación. El sondeo de WaveSpeed tiene su
 // propio timeout para abortar limpio antes de este límite.
 export const maxDuration = 120
 

@@ -14,10 +14,20 @@ const PROVIDER_LABEL: Record<AiProvider, string> = { anthropic: 'Anthropic', wav
 const MAX_DETAIL = 200
 
 // Defensa: aunque el proveedor eco una llave en su error, nunca llega al mensaje.
+// Además de patrones genéricos se redactan los valores EXACTOS de las llaves del
+// entorno (una llave de WaveSpeed no tiene prefijo reconocible).
+const SECRET_ENV = ['WAVESPEED_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_ADMIN_API_KEY'] as const
+
 function sanitize(detail: string): string {
-  return detail
+  let out = detail
+  for (const name of SECRET_ENV) {
+    const v = process.env[name]
+    if (v && v.length >= 8) out = out.split(v).join('[redactado]')
+  }
+  return out
     .replace(/\bsk-[A-Za-z0-9_-]+/g, '[redactado]')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redactado]')
+    .replace(/\b(api[-_ ]?key|token)(\s*[:=]\s*)["']?[^\s"',;]+/gi, '$1$2[redactado]')
     .slice(0, MAX_DETAIL)
 }
 
