@@ -89,10 +89,23 @@ para activar quintiles, etapas y series temporales. Sus emails usan
 
 Cambiar Supabase a sandbox no neutraliza automáticamente otras credenciales:
 
-- Anthropic y Google AI pueden facturar consumo real.
+- Anthropic y WaveSpeed pueden facturar consumo real.
 - Resend puede enviar correo real, salvo lo que detiene el guard de abajo.
 - Telegram puede publicar en chats reales.
 - Paddle puede operar contra su entorno configurado.
+
+### Variables de IA
+
+- `ANTHROPIC_API_KEY`: todas las features de IA, siempre vía
+  `src/lib/ai/anthropic.ts`.
+- `ANTHROPIC_ADMIN_API_KEY`: llave Admin para la conciliación diaria. Sólo en
+  Vercel producción (sensitive), nunca en local.
+- `WAVESPEED_API_KEY`: imágenes del Estudio y portadas de newsletter, y lectura
+  del saldo en el cron. Producción y preview.
+- `WAVESPEED_IMAGE_MODEL` (opcional, default `google/nano-banana`) y
+  `WAVESPEED_POLL_TIMEOUT_MS` (opcional, default 120000).
+- Retiradas en la fase 9: `GOOGLE_AI_API_KEY` y `GEMINI_IMAGE_MODEL`; quítalas
+  de Vercel tras desplegar.
 
 ### Guard de envíos de Resend
 

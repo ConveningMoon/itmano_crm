@@ -74,6 +74,7 @@ necesita casi todo lo anterior.
 | 2026-11-20 | D3: Partner autoservicio con catálogo $249/mes + $49/mes por login extra (cantidad en Paddle); precio negociado sólo por excepción. |
 | 2026-11-28 | D4: límite de leads blando; aviso al 80%, bloqueo de altas manuales, importaciones y API de agente al 110%; el intake nunca se bloquea. |
 | 2026-11-28 | D5: la prueba sin pago se degrada sola al día 15 (estado `expired`), con avisos a 3 días y el día del vencimiento. |
+| 2026-11-29 | D7: crédito de IA prepagado y manual; alerta con saldo < $5 o < 3 días al ritmo actual. |
 
 ## Decisiones pendientes de Dylan
 
@@ -84,7 +85,6 @@ Cada fase las repite donde aplican. Respóndelas antes de empezar esa fase.
 | D1 | ¿Qué plan tiene hoy la cuenta de Resend de ITMANO? | Si es Free (100/día), pasar a Pro ($20) antes del primer cliente nuevo | 3 |
 | D2 | ¿La prueba de 14 días pide tarjeta? | Sin tarjeta, pero con verificación de email y sin dominio propio | 8 |
 | D6 | Envíos masivos de A&J con Resend Free (100/día) | Repartir el envío en días o que A&J suba de plan; decidir con A&J | 3 |
-| D7 | ¿Crédito prepagado o auto-recarga en Anthropic y Google? | Auto-recarga con tope mensual, y el panel vigila el gasto | 9 |
 | D8 | ¿A dónde van las respuestas de un equipo con dominio propio? (el MX del dominio es su buzón real) | Subdominio de respuestas (`reply.dominio.com`) con reenvío al agente | 3, 8 |
 
 ## Registro
@@ -130,3 +130,11 @@ Anota aquí, con fecha, lo que una fase descubrió y cambia a otra.
 - 2026-11-28 — Fase 6: `tests/billing/entitlement-gates.test.ts` falla si una
   vía nueva escribe leads, publica o envía correo sin compuerta; sus listas
   blancas llevan el motivo de cada excepción.
+- 2026-11-29 — Fase 9: Google AI se retiró; las imágenes del Estudio y las
+  portadas de newsletter salen por WaveSpeed.
+- 2026-11-29 — Fase 9: los errores de crédito de Anthropic se centralizan en
+  `src/lib/ai/anthropic.ts`. Toda feature de IA nueva debe usar `getAnthropic` /
+  `withAnthropicErrors`; un test estático falla si aparece `new Anthropic(`
+  fuera del módulo.
+- 2026-11-29 — Fase 9: el cron de operación lee proveedores externos (saldo de
+  WaveSpeed, conciliación de Anthropic) como avisos: nunca ponen el job en rojo.
