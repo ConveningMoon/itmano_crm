@@ -1,8 +1,8 @@
 # Fase 9 — Proveedores de IA: gasto, saldo y alertas
 
-**Estado:** 🟨 código hecho en `feat/saas-fase-09-proveedores-ia` (2026-11-29) y
-migración aplicada en sandbox; falta producción (migración y variables) y los
-pasos de Dylan.
+**Estado:** 🟨 código hecho en `feat/saas-fase-09-proveedores-ia` (2026-11-29);
+migración aplicada en sandbox y en producción (2026-11-29). Faltan las
+variables en Vercel, la prueba real en preview, el PR y el retiro de Google.
 
 **Objetivo:** saber cuánto crédito queda en Anthropic y WaveSpeed y enterarse
 antes de que se acabe, no cuando la IA falla para todos los clientes.
@@ -63,7 +63,8 @@ antes de que se acabe, no cuando la IA falla para todos los clientes.
 
 Orden obligatorio:
 
-1. La migración de la fase a producción (la aplica el agente tras la revisión).
+1. ✅ La migración de la fase a producción (aplicada el 2026-11-29; advisors
+   sin avisos nuevos).
 2. Cargar `WAVESPEED_API_KEY` en Vercel **producción y preview ANTES de
    fusionar**: sin ella las portadas de newsletter de los tenants fallan desde
    el primer despliegue. Crear la llave en WaveSpeed y cargarla con

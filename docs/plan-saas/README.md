@@ -34,7 +34,7 @@ cerrar la fase 8, actualiza esa sección de `product.md`.
 | 6 | Límites del plan en código | [fase-06-limites-plan.md](fase-06-limites-plan.md) | 5 | ✅ mergeada con el PR #317 (2026-11-28) |
 | 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | ⬜ pendiente |
 | 8 | Alta y onboarding autoservicio | [fase-08-alta-autoservicio.md](fase-08-alta-autoservicio.md) | 3, 5, 6, 7 | ⬜ pendiente |
-| 9 | Proveedores de IA: gasto y crédito real | [fase-09-proveedores-ia.md](fase-09-proveedores-ia.md) | 2 | 🟨 en `feat/saas-fase-09-proveedores-ia` (2026-11-29) |
+| 9 | Proveedores de IA: gasto y crédito real | [fase-09-proveedores-ia.md](fase-09-proveedores-ia.md) | 2 | 🟨 código en `feat/saas-fase-09-proveedores-ia` (2026-11-29); migración en sandbox y producción; faltan variables en Vercel, prueba real y PR |
 | 10 | Legal, soporte y operación SaaS | [fase-10-legal-soporte.md](fase-10-legal-soporte.md) | 8 | ⬜ pendiente |
 | 11 | Supabase Pro (al final) | [fase-11-supabase-pro.md](fase-11-supabase-pro.md) | todas | ⬜ pendiente |
 
