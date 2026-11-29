@@ -1,7 +1,7 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { assertAiWithinLimit } from '@/lib/services/ai-limit'
-import { recordAiUsage, computeCostUsd, IMAGE_UNIT_COST_USD } from '@/lib/services/ai-usage'
+import { recordAiUsage, computeCostUsd } from '@/lib/services/ai-usage'
 import { getStudioBrand, getStudioImage, getPropertyOptions, getAgentOptions, STUDIO_BUCKET } from '@/lib/data/studio'
 import { directScene, DIRECTOR_MODEL } from './prompt-director'
 import { resolveBackground } from './background'
@@ -168,10 +168,10 @@ export async function generateStudioImage(params: {
         })
         hero = bg.buffer
         if (bg.source === 'generated') {
-          costUsd += IMAGE_UNIT_COST_USD
+          costUsd += bg.costUsd
           await recordAiUsage({
             tenantId: ctx.tenant_id, userId: ctx.user_id, feature: 'studio_image',
-            model: bg.model ?? 'nano-banana', usage: {}, costUsdOverride: IMAGE_UNIT_COST_USD,
+            model: bg.model ?? 'wavespeed/unknown', usage: {}, costUsdOverride: bg.costUsd,
             metadata: { studio_image_id: id, recipe: form.recipe },
           })
         }
@@ -231,10 +231,10 @@ export async function generateStudioImage(params: {
     if (bg.buffer) backgroundPath = await uploadPng(`${base}/bg.png`, bg.buffer)
 
     if (bg.source === 'generated') {
-      costUsd += IMAGE_UNIT_COST_USD
+      costUsd += bg.costUsd
       await recordAiUsage({
         tenantId: ctx.tenant_id, userId: ctx.user_id, feature: 'studio_image',
-        model: bg.model ?? 'nano-banana', usage: {}, costUsdOverride: IMAGE_UNIT_COST_USD,
+        model: bg.model ?? 'wavespeed/unknown', usage: {}, costUsdOverride: bg.costUsd,
         metadata: { studio_image_id: id, recipe: form.recipe },
       })
     }

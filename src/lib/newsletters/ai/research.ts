@@ -1,5 +1,5 @@
 import 'server-only'
-import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import { MAX_SOURCE_DOMAINS, urlIsAllowed } from '../source-domains'
 import { AiSpentError, type AiSpend } from './spend'
 
@@ -207,9 +207,8 @@ export async function researchMarket(args: {
     throw new Error('Sin fuentes declaradas no se puede investigar.')
   }
 
-  const client = new Anthropic()
 
-  const response = await client.messages.create({
+  const response = await withAnthropicErrors('newsletter_research', a => a.messages.create({
     model:      MODEL,
     max_tokens: 8000,
     // Sonnet 5 sólo admite el modo adaptativo; `budget_tokens` devuelve 400.
@@ -222,7 +221,7 @@ export async function researchMarket(args: {
       allowed_domains: args.domains.slice(0, MAX_SOURCE_DOMAINS),
     }],
     messages: [{ role: 'user', content: buildPrompt(args) }],
-  })
+  }))
 
   const content = response.content as unknown[]
   const searches = extractSearchCount(content)

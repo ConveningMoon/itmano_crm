@@ -1,7 +1,8 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { assertAiWithinLimit } from '@/lib/services/ai-limit'
-import { recordAiUsage, IMAGE_UNIT_COST_USD } from '@/lib/services/ai-usage'
+import { sanitize } from '@/lib/services/ai-credit-alert'
+import { recordAiUsage } from '@/lib/services/ai-usage'
 import { getStudioBrand } from '@/lib/data/studio'
 import { directScene, DIRECTOR_MODEL } from '@/lib/studio/prompt-director'
 import { resolveBackground } from '@/lib/studio/background'
@@ -109,16 +110,19 @@ export async function generateCover(args: {
     // como "portada generada" sería un resultado roto, no degradado. Se
     // reporta como fallo para que el editor pueda reintentar.
     if (bg.source !== 'generated') {
-      return { ok: false, error: bg.warning ? `No se pudo generar la portada: ${bg.warning}` : 'No se pudo generar la portada.' }
+      // El detalle (proveedor, saldo, llaves) es de operación, no del tenant:
+      // se registra en el log y el editor ve un mensaje genérico.
+      if (bg.warning) console.error(JSON.stringify({ service: 'newsletter-cover', warning: bg.warning }))
+      return { ok: false, error: 'No se pudo generar la portada en este momento. Inténtalo más tarde.' }
     }
 
     await recordAiUsage({
       tenantId: ctx.tenant_id,
       userId:   ctx.user_id,
       feature:  'newsletter_cover',
-      model:    bg.model ?? 'nano-banana',
+      model:    bg.model ?? 'wavespeed/unknown',
       usage:    {},
-      costUsdOverride: IMAGE_UNIT_COST_USD,
+      costUsdOverride: bg.costUsd,
       metadata: { step: 'image', title },
     })
 
@@ -135,6 +139,9 @@ export async function generateCover(args: {
     const { data } = db.storage.from('newsletter-media').getPublicUrl(path)
     return { ok: true, url: data.publicUrl }
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'No se pudo generar la portada' }
+    // Cualquier error (saldo de Anthropic en el director de escena, WaveSpeed,
+    // red) es de operación, no del tenant: el detalle va al log del servidor.
+    console.error(JSON.stringify({ service: 'newsletter-cover', error: sanitize(e instanceof Error ? e.message : String(e)) }))
+    return { ok: false, error: 'No se pudo generar la portada en este momento. Inténtalo más tarde.' }
   }
 }

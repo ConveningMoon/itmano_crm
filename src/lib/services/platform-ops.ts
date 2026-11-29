@@ -2,9 +2,9 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getPlatformOpsInput } from '@/lib/data/platform-ops'
 import { buildOpsModel, type OpsModel } from '@/lib/ops/model'
-import { buildAlerts, type AlertCandidate } from '@/lib/ops/alerts'
-import { sendTelegramMessage } from '@/lib/services/telegram'
-import { superAdminChatIds } from '@/lib/services/platform-requests'
+import { buildAlerts } from '@/lib/ops/alerts'
+import { readAnthropicBilledDays, readWaveSpeedBalance } from '@/lib/services/provider-readings'
+import { alertsTelegramText, deliverPlatformAlerts } from '@/lib/services/platform-alerts'
 
 // La pasada diaria del panel de operación (cron /api/cron/platform-ops):
 //   1. foto de métricas en platform_metrics (tendencia, no sólo el hoy),
@@ -13,13 +13,14 @@ import { superAdminChatIds } from '@/lib/services/platform-requests'
 // Cada paso corre aislado: uno que falla no impide los otros.
 
 const RETENTION_DAYS = 400
-const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://app.itmano.com'
 
 export interface PlatformOpsReport {
   metrics:  number
   alerts:   { candidates: number; new: number; delivered: boolean | null }
   purged:   boolean
   errors:   string[]
+  /** Lecturas externas que fallaron (saldo, facturación): no ponen 500 en el cron. */
+  warnings: string[]
 }
 
 export function snapshotRows(model: OpsModel) {
@@ -41,23 +42,74 @@ export function snapshotRows(model: OpsModel) {
   return rows
 }
 
-function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+export { alertsTelegramText }
+
+type Db = ReturnType<typeof createAdminClient>
+type MetricRow = {
+  provider: string; metric: string; account: string | null; tenant_id: null
+  value: number; limit_value: null; unit: string
 }
 
-export function alertsTelegramText(alerts: Pick<AlertCandidate, 'severity' | 'message'>[]): string {
-  const critical = alerts.filter(a => a.severity === 'critical')
-  const warn = alerts.filter(a => a.severity === 'warn')
-  const lines = ['<b>Operación ITMANO</b>']
-  if (critical.length) lines.push('', '<b>Urgente</b>', ...critical.map(a => `• ${esc(a.message)}`))
-  if (warn.length) lines.push('', '<b>Atención</b>', ...warn.map(a => `• ${esc(a.message)}`))
-  lines.push('', `${APP_URL}/admin/operacion`)
-  return lines.join('\n')
+// Saldo real de WaveSpeed y conciliación de Anthropic (facturado por la Admin
+// API vs registrado en ai_usage_events). Cada corrida relee los últimos 7 días
+// UTC completos (D-7..D-1): el cost_report tarda de 4 a 24 h en completarse y un
+// día leído a medias se corrige en la corrida siguiente. Se inserta una fila
+// facturada y una registrada por día (el día va en `account`, 'YYYY-MM-DD'); el
+// cargador conserva la última fila de cada día, así que la relectura sobrescribe.
+// Sin el lado facturado no se guarda el registrado: la conciliación necesita ambos.
+const RECONCILE_DAYS = 7
+
+async function readProviders(db: Db, now: Date, report: PlatformOpsReport): Promise<void> {
+  const firstDay = new Date(now.getTime() - RECONCILE_DAYS * 86_400_000).toISOString().slice(0, 10)
+  const fromErr = (e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) })
+  const [ws, billed, recorded] = await Promise.all([
+    readWaveSpeedBalance().catch(fromErr),
+    readAnthropicBilledDays(firstDay, RECONCILE_DAYS).catch(fromErr),
+    (async () => {
+      const { data, error } = await db.rpc('ai_daily_spend', { p_provider: 'anthropic', p_days: RECONCILE_DAYS })
+      if (error) throw new Error(error.message)
+      const byDay: Record<string, number> = {}
+      for (const r of (data ?? []) as { day: string; cost_usd: number }[]) byDay[String(r.day).slice(0, 10)] = Number(r.cost_usd ?? 0)
+      return { ok: true as const, byDay }
+    })().catch(fromErr),
+  ])
+
+  const rows: MetricRow[] = []
+  if (ws.ok) {
+    rows.push({ provider: 'wavespeed', metric: 'balance_usd', account: null, tenant_id: null, value: ws.balanceUsd, limit_value: null, unit: 'usd' })
+  } else {
+    report.warnings.push(`wavespeed: saldo no disponible (${ws.reason})`)
+  }
+
+  if (billed.ok && recorded.ok) {
+    for (const day of Object.keys(billed.byDay).sort()) {
+      rows.push({ provider: 'anthropic', metric: 'billed_usd_day', account: day, tenant_id: null, value: billed.byDay[day], limit_value: null, unit: 'usd' })
+      rows.push({ provider: 'anthropic', metric: 'recorded_usd_day', account: day, tenant_id: null, value: recorded.byDay[day] ?? 0, limit_value: null, unit: 'usd' })
+    }
+  } else if (!billed.ok) {
+    report.warnings.push(billed.reason === 'sin_llave'
+      ? 'anthropic: conciliación omitida (falta ANTHROPIC_ADMIN_API_KEY)'
+      : `anthropic: facturación no disponible (${billed.reason})`)
+  } else if (!recorded.ok) {
+    report.warnings.push(`anthropic: gasto registrado no disponible (${recorded.reason})`)
+  }
+
+  if (rows.length === 0) return
+  try {
+    const { error } = await db.from('platform_metrics').insert(rows)
+    if (error) throw error
+  } catch (err) {
+    report.errors.push(`readings: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOpsReport> {
   const db = createAdminClient()
-  const report: PlatformOpsReport = { metrics: 0, alerts: { candidates: 0, new: 0, delivered: null }, purged: false, errors: [] }
+  const report: PlatformOpsReport = { metrics: 0, alerts: { candidates: 0, new: 0, delivered: null }, purged: false, errors: [], warnings: [] }
+
+  // 0. Lecturas externas en paralelo, ANTES de armar el modelo para que vea el
+  //    saldo de hoy. Sus fallos son avisos, no errores.
+  await readProviders(db, now, report)
 
   const model = buildOpsModel(await getPlatformOpsInput(), now)
 
@@ -76,32 +128,10 @@ export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOp
     const candidates = buildAlerts(model, now)
     report.alerts.candidates = candidates.length
     if (candidates.length > 0) {
-      const { data: inserted, error } = await db
-        .from('platform_alerts')
-        .upsert(
-          candidates.map(c => ({ alert_key: c.key, period: c.period, severity: c.severity, message: c.message })),
-          { onConflict: 'alert_key,period', ignoreDuplicates: true },
-        )
-        .select('id, severity, message')
-      if (error) throw error
-      const fresh = inserted ?? []
-      report.alerts.new = fresh.length
-
-      if (fresh.length > 0) {
-        const chatIds = await superAdminChatIds(db)
-        if (chatIds.length === 0) {
-          report.errors.push('alerts: ningún super_admin tiene telegram_chat_id')
-          report.alerts.delivered = false
-        } else {
-          const text = alertsTelegramText(fresh as Pick<AlertCandidate, 'severity' | 'message'>[])
-          const results = await Promise.all(chatIds.map(id => sendTelegramMessage(id, text)))
-          const delivered = results.some(r => r.ok)
-          report.alerts.delivered = delivered
-          if (delivered) {
-            await db.from('platform_alerts').update({ delivered: true }).in('id', fresh.map(f => f.id))
-          }
-        }
-      }
+      const r = await deliverPlatformAlerts(db, candidates)
+      report.alerts.new = r.new
+      report.alerts.delivered = r.delivered
+      if (r.error) report.errors.push(`alerts: ${r.error}`)
     }
   } catch (err) {
     report.errors.push(`alerts: ${err instanceof Error ? err.message : String(err)}`)

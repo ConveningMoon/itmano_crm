@@ -5,7 +5,7 @@
 // Un correo del mes al 80% avisa una vez ese mes; un cron caído, una vez al día;
 // un vencimiento, una vez por umbral (14 y 3 días).
 
-import { formatValue, type Gauge, type OpsModel } from '@/lib/ops/model'
+import { formatDaysLeft, formatValue, type Gauge, type OpsModel } from '@/lib/ops/model'
 
 export interface AlertCandidate {
   key:      string
@@ -48,6 +48,26 @@ export function buildAlerts(model: OpsModel, now: Date = new Date()): AlertCandi
 
   for (const p of model.providers) for (const g of p.gauges) fromGauge(`provider.${p.key}`, p.label, g)
   for (const t of model.tenants) for (const g of t.gauges) fromGauge(`tenant.${t.id}`, t.name, g)
+
+  for (const p of model.providers) {
+    if (p.aiBalance?.low) {
+      const { balanceUsd, days } = p.aiBalance
+      const kind = p.key === 'anthropic' ? 'saldo estimado' : 'saldo'
+      const rate = days === null ? '' : ` · alcanza para ${formatDaysLeft(days)} al ritmo actual`
+      out.push({
+        key: `ai_balance_low.${p.key}`, period: dayKey(now), severity: 'warn',
+        message: `${p.label} · ${kind} ${formatValue('usd', Math.max(balanceUsd, 0))}${rate}. Recarga crédito${p.key === 'anthropic' ? ' y anota el nuevo saldo en /admin/operacion' : ''}.`,
+      })
+    }
+    if (p.reconcile?.gap) {
+      const r = p.reconcile
+      out.push({
+        // Una alerta por día de decisión con brecha, no una por corrida.
+        key: `ai_reconcile_gap.${p.key}`, period: r.decisionDay, severity: 'warn',
+        message: `${p.label} · el ${r.decisionDay} se facturó ${formatValue('usd', r.decisionBilled ?? 0)} y el CRM registró ${formatValue('usd', r.decisionRecorded)}. Hay gasto fuera del CRM o sin registrar.`,
+      })
+    }
+  }
 
   for (const h of model.health) {
     // Las alertas las manda este mismo cron: mientras corre no puede estar

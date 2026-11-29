@@ -1,5 +1,5 @@
 import 'server-only'
-import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { recordAiUsage } from '@/lib/services/ai-usage'
 import { getAiLimitStatus } from '@/lib/services/ai-limit'
@@ -325,14 +325,13 @@ export async function assessLeadFit(input: { leadId: string; tenantId: string; r
       lead.notes ? `Notas internas del agente:\n${String(lead.notes).trim().slice(0, 1500)}` : null,
     ].filter((l): l is string => l !== null).join('\n')
 
-    const anthropic = new Anthropic()
-    const message = await anthropic.messages.create({
+    const message = await withAnthropicErrors('lead_fit', a => a.messages.create({
       model: MODEL,
       max_tokens: 1000,
       tools: [buildTool(dims)],
       tool_choice: { type: 'tool', name: 'assess_lead_fit' },
       messages: [{ role: 'user', content: prompt }],
-    })
+    }))
 
     // Registro de uso (con lead_id para el costo por lead en el hub).
     const leadName = `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || 'Lead'

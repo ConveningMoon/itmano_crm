@@ -1,5 +1,5 @@
 import 'server-only'
-import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { columns } from '@/lib/supabase/columns'
 import { recordAiUsage } from '@/lib/services/ai-usage'
@@ -128,8 +128,7 @@ async function proposeDomains(args: {
   secondaryAreas: string[]
 }): Promise<{ domains: string[]; usage: { input: number; output: number } | null }> {
   try {
-    const client = new Anthropic()
-    const res = await client.messages.create({
+    const res = await withAnthropicErrors('newsletter_sources', a => a.messages.create({
       model:       MODEL,
       max_tokens:  1500,
       tools:       [{
@@ -139,7 +138,7 @@ async function proposeDomains(args: {
       }],
       tool_choice: { type: 'tool', name: TOOL_NAME },
       messages:    [{ role: 'user', content: buildPrompt(args) }],
-    })
+    }))
 
     const usage = { input: res.usage.input_tokens, output: res.usage.output_tokens }
     const bloque = res.content.find(b => b.type === 'tool_use')

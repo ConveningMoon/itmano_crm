@@ -20,6 +20,23 @@ import type { AiFeature } from '@/lib/services/ai-feature-labels'
 // (ver `costUsdOverride` más abajo).
 export const IMAGE_UNIT_COST_USD = 0.039
 
+// Costo por imagen en WaveSpeed, por modelo (sin el prefijo `wavespeed/`).
+// Precios de lista de https://wavespeed.ai/models (nov 2026): la API no
+// documenta un campo de costo en el resultado, así que el ledger usa estas
+// constantes. Un modelo desconocido cae al más caro conocido, para no
+// subestimar el gasto.
+export const WAVESPEED_IMAGE_COST_USD: Record<string, number> = {
+  'google/nano-banana/text-to-image':     0.038,
+  'google/nano-banana/edit':              0.038,
+  'google/nano-banana-pro/text-to-image': 0.14,
+  'google/nano-banana-pro/edit':          0.14,
+}
+
+export function wavespeedImageCostUsd(modelId: string): number {
+  return WAVESPEED_IMAGE_COST_USD[modelId.replace(/^wavespeed\//, '')]
+    ?? Math.max(...Object.values(WAVESPEED_IMAGE_COST_USD))
+}
+
 // Costo por búsqueda de la herramienta `web_search`: la API la factura aparte
 // de los tokens, a 10 USD por cada 1.000 búsquedas. Igual que con las imágenes,
 // el ledger guarda un costo por UNIDAD porque no se deriva del usage de tokens.

@@ -55,7 +55,7 @@ build` también las vea). Sólo las que vayas a usar.
 | `CRON_SECRET`, `UNSUBSCRIBE_SECRET`, `STUDIO_RENDER_SECRET`, `NOTIFICATIONS_WEBHOOK_SECRET`, `CONTACT_WEBHOOK_SECRET` | Inventados. Genera uno nuevo para cada uno con `openssl rand -hex 32` | Sólo si pruebas esa ruta. No tienen que coincidir con producción |
 | `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | Opcional |
 | `CHROME_EXECUTABLE_PATH` | La ruta de tu Chrome, p. ej. `C:\Program Files\Google\Chrome\Application\chrome.exe` | Sólo para el Estudio |
-| `ANTHROPIC_API_KEY`, `GOOGLE_AI_API_KEY` | Crea una llave NUEVA en console.anthropic.com / aistudio.google.com | Sólo para probar IA, y además con `ALLOW_LOCAL_AI_SPEND=1`. Cobran de verdad |
+| `ANTHROPIC_API_KEY`, `WAVESPEED_API_KEY` | Crea una llave NUEVA en console.anthropic.com / wavespeed.ai | Sólo para probar IA, y además con `ALLOW_LOCAL_AI_SPEND=1`. Cobran de verdad |
 | `TELEGRAM_BOT_TOKEN` | @BotFather → /mybots → API Token | Casi nunca: publica en chats reales |
 | `RESEND_API_KEY_ITMANO`, `RESEND_INBOUND_*` | Resend → API Keys → crear una nueva | Sólo para probar envíos |
 | `PADDLE_*` | Paddle **sandbox** → Developer Tools → Authentication | Sólo para probar facturación |

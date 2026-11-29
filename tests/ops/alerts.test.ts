@@ -8,7 +8,7 @@ const NOW = new Date('2026-11-18T12:00:00Z')
 function input(over: Partial<OpsInput> = {}): OpsInput {
   return {
     usage: [], totals: { db_bytes: 0, storage: {}, emails: {}, domains: {}, ai_month: {} },
-    settings: [], tenants: [], heartbeats: [], aiSpendSinceBalance: {}, ...over,
+    settings: [], tenants: [], heartbeats: [], aiSpendSinceBalance: {}, aiDailySpend: { anthropic: [] }, waveSpeedBalances: [], anthropicReconcile: [], ...over,
   }
 }
 
@@ -51,6 +51,72 @@ describe('buildAlerts', () => {
       usage: [{ tenant_id: 'tenant-aj', leads: 9999, agents: 5, logins: 3, web_properties: 13, emails_today: 0, emails_month: 0, ai_usd_month: 0, storage_bytes: 0 }],
     }), NOW)
     expect(buildAlerts(model, NOW).some(a => a.key.startsWith('tenant.tenant-aj'))).toBe(false)
+  })
+})
+
+describe('alertas de saldo y conciliación de IA', () => {
+  const anth = (balance: number | null) => ({
+    ...settingsBase, key: 'anthropic', label: 'Anthropic', daily_quota: null, last_backup_at: null,
+    balance_usd: balance, balance_recorded_at: balance === null ? null : '2026-11-01T00:00:00Z',
+  })
+  const spendDays = (perDay: number) => Array.from({ length: 7 }, (_, i) => ({ day: `2026-11-${11 + i}`, cost_usd: perDay }))
+  const keysOf = (over: Partial<OpsInput>) => buildAlerts(buildOpsModel(input(over), NOW), NOW)
+
+  it('saldo $20 con gasto de $7 al día → quedan ~2 días → alerta del día', () => {
+    const a = keysOf({ settings: [anth(20)], aiDailySpend: { anthropic: spendDays(7) } })
+      .find(x => x.key === 'ai_balance_low.anthropic')!
+    expect(a).toMatchObject({ period: '2026-11-18', severity: 'warn' })
+    expect(a.message).toContain('Anthropic')
+    expect(a.message).toContain('≈ 2 días')
+  })
+
+  it('saldo $4 sin ritmo alerta; sin saldo anotado no alerta', () => {
+    expect(keysOf({ settings: [anth(4)] }).some(x => x.key === 'ai_balance_low.anthropic')).toBe(true)
+    expect(keysOf({ settings: [anth(null)] }).some(x => x.key === 'ai_balance_low.anthropic')).toBe(false)
+  })
+
+  it('no duplica la alerta de saldo con el gauge balance_used', () => {
+    const keys = keysOf({ settings: [anth(20)], aiSpendSinceBalance: { anthropic: 19 } }).map(x => x.key)
+    expect(keys.filter(k => k.includes('anthropic') && k.includes('balance'))).toEqual(['ai_balance_low.anthropic'])
+  })
+
+  it('WaveSpeed: saldo fresco bajo alerta; sin lectura no alerta', () => {
+    const snap = (iso: string, balance_usd: number) => ({ captured_at: iso, balance_usd })
+    const low = keysOf({ waveSpeedBalances: [snap('2026-11-18T06:00:00Z', 3)] })
+    expect(low.some(x => x.key === 'ai_balance_low.wavespeed')).toBe(true)
+    expect(keysOf({ waveSpeedBalances: [] }).some(x => x.key === 'ai_balance_low.wavespeed')).toBe(false)
+    // Lectura de hace 3 días: no es saldo actual.
+    expect(keysOf({ waveSpeedBalances: [snap('2026-11-15T06:00:00Z', 3)] }).some(x => x.key === 'ai_balance_low.wavespeed')).toBe(false)
+  })
+
+  // NOW = 2026-11-18: D-2 = 2026-11-16.
+  const recDays = (over: Record<string, [number | null, number]>) => Array.from({ length: 7 }, (_, i) => {
+    const day = `2026-11-${12 + i}`
+    const [billed, recorded] = over[day] ?? [0, 0]
+    return { day, billed, recorded }
+  })
+  const gapAlerts = (rows: ReturnType<typeof recDays>) => keysOf({ anthropicReconcile: rows }).filter(x => x.key === 'ai_reconcile_gap.anthropic')
+
+  it('conciliación: facturado 10 vs registrado 7 en D-2 alerta con ese día como periodo', () => {
+    expect(gapAlerts(recDays({ '2026-11-16': [10, 7] }))).toEqual([
+      expect.objectContaining({ period: '2026-11-16', severity: 'warn' }),
+    ])
+    expect(gapAlerts(recDays({ '2026-11-16': [10, 9.5] }))).toHaveLength(0)
+  })
+
+  it('conciliación: facturado 0 vs registrado 5 (dato a medias) no alerta', () => {
+    expect(gapAlerts(recDays({ '2026-11-16': [0, 5], '2026-11-17': [0, 5] }))).toHaveLength(0)
+  })
+
+  it('conciliación: una brecha en otro día no genera alerta (sólo cuenta D-2); una brecha repetida no da 7 alertas', () => {
+    expect(gapAlerts(recDays({ '2026-11-14': [10, 0], '2026-11-17': [10, 0] }))).toHaveLength(0)
+    const all = recDays(Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`2026-11-${12 + i}`, [10, 0] as [number, number]])))
+    expect(gapAlerts(all)).toHaveLength(1)
+  })
+
+  it('saldo bajo de Anthropic recuerda anotar el nuevo saldo', () => {
+    const a = keysOf({ settings: [anth(4)] }).find(x => x.key === 'ai_balance_low.anthropic')!
+    expect(a.message).toContain('/admin/operacion')
   })
 })
 

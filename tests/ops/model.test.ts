@@ -26,7 +26,7 @@ function tenant(over: Partial<TenantInfo> = {}): TenantInfo {
 function input(over: Partial<OpsInput> = {}): OpsInput {
   return {
     usage: [], totals: { db_bytes: 0, storage: {}, emails: {}, domains: {}, ai_month: {} },
-    settings: [], tenants: [], heartbeats: [], aiSpendSinceBalance: {}, ...over,
+    settings: [], tenants: [], heartbeats: [], aiSpendSinceBalance: {}, aiDailySpend: { anthropic: [] }, waveSpeedBalances: [], anthropicReconcile: [], ...over,
   }
 }
 
@@ -74,6 +74,47 @@ describe('proveedores', () => {
     expect(used.value).toBe(17)
     expect(used.status).toBe('warn')
     expect(card.facts.find(f => f.label === 'Saldo estimado')!.value).toBe('$3.00')
+  })
+
+  it('Anthropic: días de saldo, conciliación y gauge usado sin alertar', () => {
+    const m = buildOpsModel(input({
+      settings: [setting('anthropic', { balance_usd: 20, balance_recorded_at: '2026-11-01T00:00:00Z' })],
+      aiSpendSinceBalance: { anthropic: 6 },
+      aiDailySpend: { anthropic: Array.from({ length: 7 }, (_, i) => ({ day: `2026-11-${11 + i}`, cost_usd: 1 })) },
+      anthropicReconcile: [{ day: '2026-11-16', billed: 10, recorded: 9.5 }, { day: '2026-11-15', billed: null, recorded: 3 }],
+    }), NOW)
+    const card = m.providers.find(p => p.key === 'anthropic')!
+    expect(card.gauges.find(g => g.id === 'balance_used')!.alertable).toBe(false)
+    expect(card.facts.find(f => f.label === 'Alcanza para')).toBeUndefined()
+    expect(card.facts.find(f => f.label === 'Días de saldo')!.value).toContain('≈ 14 días')
+    expect(card.facts.find(f => f.label.startsWith('Conciliación'))!.value).toContain('$10.00')
+  })
+
+  it('un ritmo mínimo se topa en "más de 90 días"', () => {
+    const m = buildOpsModel(input({
+      settings: [setting('anthropic', { balance_usd: 50, balance_recorded_at: '2026-11-01T00:00:00Z' })],
+      aiDailySpend: { anthropic: [{ day: '2026-11-17', cost_usd: 0.07 }] },
+    }), NOW)
+    expect(m.providers.find(p => p.key === 'anthropic')!.facts.find(f => f.label === 'Días de saldo')!.value).toContain('más de 90 días')
+  })
+
+  it('sin saldo anotado la tarjeta lo dice; no hay tarjeta de Google AI', () => {
+    const m = buildOpsModel(input(), NOW)
+    expect(m.providers.find(p => p.key === 'anthropic')!.facts.find(f => f.label === 'Saldo estimado')!.value).toBe('Sin saldo anotado')
+    expect(m.providers.some(p => p.key === 'google_ai')).toBe(false)
+  })
+
+  it('WaveSpeed: saldo real con días, o "No se pudo leer el saldo"', () => {
+    const ok = buildOpsModel(input({
+      waveSpeedBalances: [{ captured_at: '2026-11-17T06:00:00Z', balance_usd: 30 }, { captured_at: '2026-11-18T06:00:00Z', balance_usd: 28 }],
+      totals: { db_bytes: 0, storage: {}, emails: {}, domains: {}, ai_month: { wavespeed: 4 } },
+    }), NOW)
+    const card = ok.providers.find(p => p.key === 'wavespeed')!
+    expect(card.facts.find(f => f.label === 'Saldo')!.value).toBe('$28.00')
+    expect(card.facts.find(f => f.label === 'Días de saldo')!.value).toContain('≈ 14 días')
+    expect(card.gauges.find(g => g.id === 'spend_month')!.value).toBe(4)
+    const none = buildOpsModel(input(), NOW).providers.find(p => p.key === 'wavespeed')!
+    expect(none.facts.find(f => f.label === 'Saldo')!.value).toBe('No se pudo leer el saldo')
   })
 
   it('Supabase usa los límites de Free salvo que se anote Pro', () => {

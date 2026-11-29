@@ -23,6 +23,7 @@ const TENANT_COLUMNS = columns('tenants', ['id', 'name', 'ai_monthly_limit_usd',
 const SUBSCRIPTION_COLUMNS = columns('subscriptions', [
   'tenant_id', 'plan', 'status', 'billing_exempt', 'billing_cycle', 'trial_ends_at',
 ])
+const METRIC_COLUMNS = columns('platform_metrics', ['captured_at', 'account', 'value'])
 const ALERT_COLUMNS = columns('platform_alerts', ['id', 'alert_key', 'severity', 'message', 'delivered', 'sent_at'])
 
 export interface RecentAlert {
@@ -63,13 +64,16 @@ function toSetting(r: Record<string, unknown>): ProviderSettingRow {
 }
 
 const EMPTY_TOTALS: PlatformTotals = { db_bytes: 0, storage: {}, emails: {}, domains: {}, ai_month: {} }
-const AI_PROVIDERS: AiProviderKey[] = ['anthropic', 'google_ai']
+const AI_PROVIDERS: AiProviderKey[] = ['anthropic']
 
 export const getPlatformOpsInput = cache(async (): Promise<OpsInput & { recentAlerts: RecentAlert[] }> => {
   const db = createAdminClient()
 
   // Una ola: todo depende sólo de que seas super_admin.
-  const [usageRes, totalsRes, settingsRes, heartbeatsRes, tenantsRes, subsRes, alertsRes] = await Promise.all([
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString()
+  const metricSeries = (provider: string, metric: string) => db.from('platform_metrics').select(METRIC_COLUMNS)
+    .eq('provider', provider).eq('metric', metric).gte('captured_at', since).order('captured_at', { ascending: true })
+  const [usageRes, totalsRes, settingsRes, heartbeatsRes, tenantsRes, subsRes, alertsRes, dailyRes, wsRes, billedRes, recordedRes] = await Promise.all([
     db.rpc('platform_usage'),
     db.rpc('platform_totals'),
     db.from('provider_settings').select(SETTINGS_COLUMNS).order('key'),
@@ -77,9 +81,13 @@ export const getPlatformOpsInput = cache(async (): Promise<OpsInput & { recentAl
     db.from('tenants').select(TENANT_COLUMNS).order('created_at'),
     db.from('subscriptions').select(SUBSCRIPTION_COLUMNS),
     db.from('platform_alerts').select(ALERT_COLUMNS).order('sent_at', { ascending: false }).limit(10),
+    db.rpc('ai_daily_spend', { p_provider: 'anthropic', p_days: 7 }),
+    metricSeries('wavespeed', 'balance_usd'),
+    metricSeries('anthropic', 'billed_usd_day'),
+    metricSeries('anthropic', 'recorded_usd_day'),
   ])
 
-  for (const [name, res] of Object.entries({ usageRes, totalsRes, settingsRes, heartbeatsRes, tenantsRes, subsRes, alertsRes })) {
+  for (const [name, res] of Object.entries({ usageRes, totalsRes, settingsRes, heartbeatsRes, tenantsRes, subsRes, alertsRes, dailyRes, wsRes, billedRes, recordedRes })) {
     if (res.error) throw new Error(`platform-ops: ${name}: ${res.error.message}`)
   }
 
@@ -112,6 +120,20 @@ export const getPlatformOpsInput = cache(async (): Promise<OpsInput & { recentAl
     }
   })
 
+  const aiDailySpend = ((dailyRes.data ?? []) as { day: string; cost_usd: number | string }[])
+    .map(r => ({ day: String(r.day).slice(0, 10), cost_usd: Number(r.cost_usd) }))
+  const waveSpeedBalances = ((wsRes.data ?? []) as unknown as { captured_at: string; value: number | string }[])
+    .map(r => ({ captured_at: r.captured_at, balance_usd: Number(r.value) }))
+  // Una fila por día UTC en `account`; si el cron corrió dos veces gana la última.
+  const byDay = (rows: unknown) => new Map(((rows ?? []) as { account: string | null; value: number | string }[])
+    .filter(r => !!r.account).map(r => [r.account as string, Number(r.value)]))
+  const billed = byDay(billedRes.data)
+  const recordedByDay = byDay(recordedRes.data)
+  const reconcileDays = [...new Set([...billed.keys(), ...recordedByDay.keys()])].sort()
+  const anthropicReconcile = reconcileDays.map(day => ({
+    day, billed: billed.get(day) ?? null, recorded: recordedByDay.get(day) ?? 0,
+  }))
+
   return {
     usage:      ((usageRes.data ?? []) as TenantUsageRow[]).map(u => ({
       ...u,
@@ -125,6 +147,9 @@ export const getPlatformOpsInput = cache(async (): Promise<OpsInput & { recentAl
     tenants,
     heartbeats: (heartbeatsRes.data ?? []) as unknown as HeartbeatRow[],
     aiSpendSinceBalance: Object.fromEntries(spends),
+    aiDailySpend: { anthropic: aiDailySpend },
+    waveSpeedBalances,
+    anthropicReconcile,
     recentAlerts: (alertsRes.data ?? []) as unknown as RecentAlert[],
   }
 })

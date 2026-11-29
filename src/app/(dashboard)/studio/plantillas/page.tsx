@@ -15,7 +15,7 @@ export const metadata = pageMetadata('/studio/plantillas')
 // El editor pide pantalla ancha —código y lienzo de 1080×1350 lado a lado— y no
 // es una cuarta pestaña a propósito: la autoría no va al mismo nivel que el
 // consumo. Ver la decisión 10 del spec.
-export const maxDuration = 120
+export const maxDuration = 300
 
 async function TemplatesPage({ searchParams }: {
   searchParams: Promise<{ key?: string }>

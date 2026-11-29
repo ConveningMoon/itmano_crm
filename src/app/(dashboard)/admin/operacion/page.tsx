@@ -30,7 +30,7 @@ function integrationGroups(): IntegrationGroup[] {
       v('RESEND_INBOUND_API_KEY_ITMANO', true), v('RESEND_INBOUND_API_KEY', true), v('UNSUBSCRIBE_SECRET'),
       v('SEND_EMAIL_HOOK_SECRET', true), v('AUTH_EMAIL_FROM', true),
     ] },
-    { label: 'IA', vars: [v('ANTHROPIC_API_KEY'), v('GOOGLE_AI_API_KEY')] },
+    { label: 'IA', vars: [v('ANTHROPIC_API_KEY'), v('WAVESPEED_API_KEY')] },
     { label: 'Paddle', vars: [
       v('NEXT_PUBLIC_PADDLE_ENV'), v('NEXT_PUBLIC_PADDLE_CLIENT_TOKEN'), v('PADDLE_API_KEY'),
       v('PADDLE_NOTIFICATION_WEBHOOK_SECRET'), v('PADDLE_PRICE_ESENCIAL_MONTH'), v('PADDLE_PRICE_ESENCIAL_YEAR'),

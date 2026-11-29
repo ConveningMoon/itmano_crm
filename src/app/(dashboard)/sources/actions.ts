@@ -2,6 +2,7 @@
 
 import { revalidatePath, updateTag } from 'next/cache'
 import Anthropic from '@anthropic-ai/sdk'
+import { withAnthropicErrors } from '@/lib/ai/anthropic'
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { hostedTag } from '@/lib/hosted-cache'
@@ -351,15 +352,14 @@ export async function generateHostedPageCopy(input: {
   userContent.push({ type: 'text', text: prompt })
 
   try {
-    const anthropic = new Anthropic()
-    const message = await anthropic.messages.create({
+    const message = await withAnthropicErrors('hosted_page_copy', a => a.messages.create({
       model: AI_MODEL,
       max_tokens: 3500,
       thinking: { type: 'disabled' },
       tools: [buildPageCopyTool(input.channelType)],
       tool_choice: { type: 'tool', name: 'compose_landing_copy' },
       messages: [{ role: 'user', content: userContent }],
-    })
+    }))
 
     await recordAiUsage({
       tenantId: ctx.tenant_id,

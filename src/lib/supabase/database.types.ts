@@ -3435,6 +3435,14 @@ export type Database = {
           reset_at: string
         }[]
       }
+      ai_daily_spend: {
+        Args: { p_days: number; p_provider: string }
+        Returns: {
+          cost_usd: number
+          day: string
+        }[]
+      }
+      ai_provider_of: { Args: { model: string }; Returns: string }
       ai_spend_since: {
         Args: { p_provider: string; p_since: string }
         Returns: number
