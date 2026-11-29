@@ -221,7 +221,6 @@ function CreateTenantCard() {
 function ProvisionOwnerForm({ tenantId }: { tenantId: string }) {
   const router = useRouter()
   const [email, setEmail]       = useState('')
-  const [telegram, setTelegram] = useState('')
   const [error, setError]       = useState<string | null>(null)
   const [ok, setOk]             = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -229,7 +228,7 @@ function ProvisionOwnerForm({ tenantId }: { tenantId: string }) {
   function handleProvision() {
     setError(null); setOk(null)
     startTransition(async () => {
-      const res = await provisionOwner({ tenantId, email, telegramChatId: telegram || undefined })
+      const res = await provisionOwner({ tenantId, email })
       if (!res.ok) { setError(res.error); return }
       setOk(`Listo. ${res.email} puede entrar en app.itmano.com con Magic Link.`)
       router.refresh()
@@ -243,8 +242,6 @@ function ProvisionOwnerForm({ tenantId }: { tenantId: string }) {
       <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
         <input style={{ ...INPUT, flex: '1 1 220px' }} type="email" value={email}
           onChange={e => setEmail(e.target.value)} placeholder="owner@email.com" />
-        <input style={{ ...INPUT, flex: '1 1 160px' }} value={telegram}
-          onChange={e => setTelegram(e.target.value)} placeholder="Telegram chat id (opcional)" />
         <button className="btn btn-primary"  disabled={pending} onClick={handleProvision}>
           {pending ? 'Provisionando…' : 'Provisionar owner'}
         </button>
