@@ -64,3 +64,31 @@ export async function checkPublicRateLimit(request: Request, target: string): Pr
   }
   return { allowed: true }
 }
+
+/**
+ * Rate limit por clave arbitraria (p. ej. un user_id) en un bucket propio.
+ * `true` = permitido. La clave se guarda hasheada, igual que las IPs. Falla
+ * abierto: un fallo del limitador no debe bloquear la acción.
+ */
+export async function checkKeyedRateLimit(
+  rawKey: string,
+  bucket: string,
+  limit: number,
+  windowS: number,
+): Promise<boolean> {
+  try {
+    const db = createAdminClient()
+    const { data, error } = await db.rpc('public_rate_limit', {
+      p_key: rateLimitKey(rawKey), p_bucket: bucket, p_limit: limit, p_window_s: windowS,
+    })
+    if (error) throw new Error(error.message)
+    const row = (Array.isArray(data) ? data[0] : data) as { allowed: boolean } | null
+    if (row && !row.allowed) {
+      console.warn(JSON.stringify({ service: 'public-rate-limit', result: 'limited', bucket }))
+      return false
+    }
+  } catch (e) {
+    console.error(JSON.stringify({ service: 'public-rate-limit', result: 'check_failed', error: e instanceof Error ? e.message : 'unknown' }))
+  }
+  return true
+}
