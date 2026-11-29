@@ -32,7 +32,7 @@ cerrar la fase 8, actualiza esa sección de `product.md`.
 | 4 | Storage: optimización y limpieza | [fase-04-storage.md](fase-04-storage.md) | — (paralela a 2-3) | ⬜ pendiente |
 | 5 | Cobros con Paddle Live | [fase-05-cobros-paddle.md](fase-05-cobros-paddle.md) | 1 | 🟨 código hecho en `feat/saas-fase-05-paddle` (2026-11-20); faltan el catálogo y las variables en Paddle sandbox y Live, la prueba de punta a punta y el primer cobro real |
 | 6 | Límites del plan en código | [fase-06-limites-plan.md](fase-06-limites-plan.md) | 5 | ✅ mergeada con el PR #317 (2026-11-28) |
-| 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | 🟨 en `claude/saas-fase-07-telegram-6fd23b` (2026-11-29) |
+| 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | 🟨 código en `claude/saas-fase-07-telegram-6fd23b` (2026-11-29); migración en sandbox y producción; reparto de sandbox activo; faltan el bot de pruebas, `TELEGRAM_WEBHOOK_SECRET`, el PR y registrar el webhook en cada entorno |
 | 8 | Alta y onboarding autoservicio | [fase-08-alta-autoservicio.md](fase-08-alta-autoservicio.md) | 3, 5, 6, 7 | ⬜ pendiente |
 | 9 | Proveedores de IA: gasto y crédito real | [fase-09-proveedores-ia.md](fase-09-proveedores-ia.md) | 2 | ✅ mergeada con el PR #318 (2026-11-29) |
 | 10 | Legal, soporte y operación SaaS | [fase-10-legal-soporte.md](fase-10-legal-soporte.md) | 8 | ⬜ pendiente |
@@ -142,3 +142,12 @@ Anota aquí, con fecha, lo que una fase descubrió y cambia a otra.
   generar una portada real en producción y revisar al día siguiente la tarjeta
   de WaveSpeed en el panel de operación, y quitar `GOOGLE_AI_API_KEY` de los
   proyectos de Vercel `itmano-crm` e `itmano-crm-sandbox`.
+- 2026-11-29 — Fase 7: `createAdminClient()` no lleva el genérico `<Database>`,
+  así que `tsc` no detecta un `.eq()` sobre una columna inexistente
+  (`user_profiles` se filtra por `id`, no por `user_id`). `columns()` sólo
+  valida los `.select()`. Las lecturas nuevas deben tener un test remoto contra
+  sandbox; tipar el admin client queda pendiente.
+- 2026-11-29 — Fase 7: sandbox reparte notificaciones hacia
+  `itmano-crm-sandbox.vercel.app` (Vault `notifications_dispatch_url` +
+  secreto propio). Una notificación insertada en sandbox puede enviar Telegram
+  con el bot que tenga ese proyecto: usa siempre el bot de pruebas allí.
