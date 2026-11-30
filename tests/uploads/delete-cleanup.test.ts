@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Fase 4, "Borrar al borrar": al borrar un agente, un canal o una imagen del
-// Estudio se limpian sus archivos de Storage — sin romper una edición de
-// newsletter que copió la URL, y sin que un fallo de Storage tumbe la acción.
+// Estudio se limpian sus archivos de Storage — sólo los que nada en la base
+// sigue mencionando (is_storage_object_referenced), comprobado después de
+// borrar o actualizar la fila dueña, y sin que un fallo de Storage tumbe la
+// acción.
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), updateTag: vi.fn() }))
 vi.mock('@/lib/auth/tenant-context', () => ({ getCurrentTenantContext: vi.fn() }))
@@ -35,21 +37,34 @@ const COVER_PATH = 't1/agents/a2/cover-old.webp'
 const COVER_URL  = `${BASE}/tenant-assets/${COVER_PATH}`
 
 interface Call { table: string; op: string; filters: Array<[string, string, unknown]>; payload?: unknown }
+interface RefCheck { bucket: string; name: string; at: number }
 type Result = { data: unknown; error: { message: string } | null }
 type Handler = (call: Call) => Result
 
 // Cliente falso: cada `from()` registra la operación con sus filtros y resuelve
 // con lo que devuelva el handler de esa tabla (por defecto, vacío y sin error).
+// `referenced`: nombres que is_storage_object_referenced da por usados;
+// 'error' / 'throw' simulan que la comprobación falla. Cada comprobación guarda
+// cuántas operaciones de tabla iban hechas (`at`), para verificar el orden.
 function fakeDb(opts: {
   tables?: Record<string, Handler>
   removeError?: { message: string } | null
   removeThrows?: boolean
+  referenced?: string[] | 'error' | 'throw'
 } = {}) {
   const calls: Call[] = []
   const removed: Array<{ bucket: string; paths: string[] }> = []
+  const refChecks: RefCheck[] = []
   const resolve = (call: Call): Result => opts.tables?.[call.table]?.(call) ?? { data: null, error: null }
 
   const db = {
+    rpc: async (fn: string, args: { p_bucket: string; p_name: string }) => {
+      if (fn !== 'is_storage_object_referenced') throw new Error(`rpc inesperada: ${fn}`)
+      refChecks.push({ bucket: args.p_bucket, name: args.p_name, at: calls.length })
+      if (opts.referenced === 'throw') throw new Error('red caída')
+      if (opts.referenced === 'error') return { data: null, error: { message: 'timeout' } }
+      return { data: (opts.referenced ?? []).includes(args.p_name), error: null }
+    },
     from(table: string) {
       const call: Call = { table, op: 'select', filters: [] }
       calls.push(call)
@@ -85,15 +100,10 @@ function fakeDb(opts: {
     auth: { admin: { deleteUser: vi.fn(async () => ({ error: null })) } },
   }
   adminMock.mockReturnValue(db)
-  return { calls, removed }
+  return { calls, removed, refChecks }
 }
 
 const has = (call: Call, col: string, v: unknown) => call.filters.some(([, c, val]) => c === col && val === v)
-
-// Ediciones del tenant: `referenced` decide si alguna usa la URL buscada.
-function editions(referenced: boolean): Handler {
-  return () => ({ data: referenced ? [{ id: 'e1' }] : [], error: null })
-}
 
 let errSpy: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
@@ -104,7 +114,7 @@ afterEach(() => errSpy.mockRestore())
 
 // ─── Agentes ─────────────────────────────────────────────────────────────────
 
-function agentTables(referenced: boolean, cover: string | null = COVER_URL): Record<string, Handler> {
+function agentTables(cover: string | null = COVER_URL): Record<string, Handler> {
   return {
     agents: (call) => {
       if (call.op !== 'select') return { data: null, error: null }
@@ -112,7 +122,6 @@ function agentTables(referenced: boolean, cover: string | null = COVER_URL): Rec
       return { data: { id: 'a2', user_id: null, active: true, cover_photo_url: cover }, error: null }
     },
     user_profiles: () => ({ data: { id: 'owner-u' }, error: null }),
-    newsletter_editions: editions(referenced),
   }
 }
 
@@ -121,44 +130,43 @@ describe('deleteAgent', () => {
     ctxMock.mockResolvedValue({ user_id: 'su', role: 'super_admin', tenant_id: 't1', agent_id: null })
   })
 
-  it('borra la portada del agente si ninguna edición la usa', async () => {
-    const db = fakeDb({ tables: agentTables(false) })
+  it('borra la portada del agente si nada la referencia', async () => {
+    const db = fakeDb({ tables: agentTables() })
     const r = await deleteAgent('a2')
     expect(r).toEqual({ ok: true, reassignedTo: 'a1' })
+    expect(db.refChecks.map(c => [c.bucket, c.name])).toEqual([['tenant-assets', COVER_PATH]])
     expect(db.removed).toEqual([{ bucket: 'tenant-assets', paths: [COVER_PATH] }])
-
-    const lookup = db.calls.find(c => c.table === 'newsletter_editions')!
-    expect(has(lookup, 'tenant_id', 't1')).toBe(true)
-    expect(has(lookup, 'author_avatar_url', COVER_URL)).toBe(true)
   })
 
-  it('lee la portada antes de borrar la fila del agente', async () => {
-    const db = fakeDb({ tables: agentTables(false) })
+  it('comprueba las referencias después de borrar la fila del agente', async () => {
+    const db = fakeDb({ tables: agentTables() })
     await deleteAgent('a2')
-    const ops = db.calls.filter(c => c.table === 'agents' || c.table === 'newsletter_editions')
-    const deleteIdx = ops.findIndex(c => c.table === 'agents' && c.op === 'delete')
-    const lookupIdx = ops.findIndex(c => c.table === 'newsletter_editions')
+    const deleteIdx = db.calls.findIndex(c => c.table === 'agents' && c.op === 'delete')
     expect(deleteIdx).toBeGreaterThan(-1)
-    expect(lookupIdx).toBeGreaterThan(deleteIdx)
+    expect(db.refChecks[0].at).toBeGreaterThan(deleteIdx)
   })
 
-  it('conserva la portada si una edición la tiene en su firma', async () => {
-    const db = fakeDb({ tables: agentTables(true) })
+  it('conserva la portada si algo la sigue referenciando (p. ej. la firma de una edición)', async () => {
+    const db = fakeDb({ tables: agentTables(), referenced: [COVER_PATH] })
     const r = await deleteAgent('a2')
     expect(r.ok).toBe(true)
     expect(db.removed).toEqual([])
   })
 
-  it('conserva la portada si la consulta de ediciones falla', async () => {
-    const tables = agentTables(false)
-    tables.newsletter_editions = () => ({ data: null, error: { message: 'timeout' } })
-    const db = fakeDb({ tables })
+  it('conserva la portada si la comprobación devuelve error', async () => {
+    const db = fakeDb({ tables: agentTables(), referenced: 'error' })
+    expect((await deleteAgent('a2')).ok).toBe(true)
+    expect(db.removed).toEqual([])
+  })
+
+  it('conserva la portada si la comprobación lanza', async () => {
+    const db = fakeDb({ tables: agentTables(), referenced: 'throw' })
     expect((await deleteAgent('a2')).ok).toBe(true)
     expect(db.removed).toEqual([])
   })
 
   it('un error de Storage se registra y el borrado sigue siendo un éxito', async () => {
-    const db = fakeDb({ tables: agentTables(false), removeError: { message: 'boom' } })
+    const db = fakeDb({ tables: agentTables(), removeError: { message: 'boom' } })
     const r = await deleteAgent('a2')
     expect(r.ok).toBe(true)
     expect(db.removed).toHaveLength(1)
@@ -167,15 +175,15 @@ describe('deleteAgent', () => {
   })
 
   it('una excepción de Storage tampoco tumba el borrado', async () => {
-    fakeDb({ tables: agentTables(false), removeThrows: true })
+    fakeDb({ tables: agentTables(), removeThrows: true })
     expect((await deleteAgent('a2')).ok).toBe(true)
     expect(errSpy).toHaveBeenCalled()
   })
 
-  it('sin portada no consulta ediciones ni Storage', async () => {
-    const db = fakeDb({ tables: agentTables(false, null) })
+  it('sin portada no comprueba referencias ni toca Storage', async () => {
+    const db = fakeDb({ tables: agentTables(null) })
     expect((await deleteAgent('a2')).ok).toBe(true)
-    expect(db.calls.some(c => c.table === 'newsletter_editions')).toBe(false)
+    expect(db.refChecks).toEqual([])
     expect(db.removed).toEqual([])
   })
 })
@@ -192,28 +200,34 @@ describe('portada del agente: reemplazar y quitar', () => {
     return fd
   }
 
-  it('al reemplazar borra la anterior si nadie la usa', async () => {
-    const db = fakeDb({ tables: agentTables(false) })
+  it('al reemplazar borra la anterior si nadie la usa, después de actualizar la fila', async () => {
+    const db = fakeDb({ tables: agentTables() })
     const r = await updateAgentCoverPhoto(coverForm())
     expect(r.ok).toBe(true)
     expect(db.removed).toEqual([{ bucket: 'tenant-assets', paths: [COVER_PATH] }])
+    const updateIdx = db.calls.findIndex(c => c.table === 'agents' && c.op === 'update')
+    expect(updateIdx).toBeGreaterThan(-1)
+    expect(db.refChecks[0].at).toBeGreaterThan(updateIdx)
   })
 
-  it('al reemplazar conserva la anterior si una edición la usa', async () => {
-    const db = fakeDb({ tables: agentTables(true) })
+  it('al reemplazar conserva la anterior si sigue referenciada', async () => {
+    const db = fakeDb({ tables: agentTables(), referenced: [COVER_PATH] })
     const r = await updateAgentCoverPhoto(coverForm())
     expect(r.ok).toBe(true)
     expect(db.removed).toEqual([])
   })
 
-  it('al quitar borra la anterior si nadie la usa', async () => {
-    const db = fakeDb({ tables: agentTables(false) })
+  it('al quitar borra la anterior si nadie la usa, después de actualizar la fila', async () => {
+    const db = fakeDb({ tables: agentTables() })
     expect(await removeAgentCoverPhoto('a2')).toEqual({ ok: true })
     expect(db.removed).toEqual([{ bucket: 'tenant-assets', paths: [COVER_PATH] }])
+    const updateIdx = db.calls.findIndex(c => c.table === 'agents' && c.op === 'update')
+    expect(updateIdx).toBeGreaterThan(-1)
+    expect(db.refChecks[0].at).toBeGreaterThan(updateIdx)
   })
 
-  it('al quitar conserva la anterior si una edición la usa', async () => {
-    const db = fakeDb({ tables: agentTables(true) })
+  it('al quitar conserva la anterior si sigue referenciada', async () => {
+    const db = fakeDb({ tables: agentTables(), referenced: [COVER_PATH] })
     expect(await removeAgentCoverPhoto('a2')).toEqual({ ok: true })
     expect(db.removed).toEqual([])
   })
@@ -269,6 +283,24 @@ describe('deleteChannelPermanently', () => {
     expect(db.removed).toEqual([])
   })
 
+  it('comprueba las referencias después de borrar el canal y conserva las que siguen en uso', async () => {
+    ctxMock.mockResolvedValue({ user_id: 'u1', role: 'agent_owner', tenant_id: 't9', agent_id: 'a1' })
+    // Otra fuente usa la misma portada.
+    const db = fakeDb({ tables: channelTables(), referenced: ['t9/hosted/cover.webp'] })
+    expect(await deleteChannelPermanently('ch1')).toEqual({ ok: true })
+    const deleteIdx = db.calls.findIndex(c => c.table === 'acquisition_channels' && c.op === 'delete')
+    expect(db.refChecks.map(c => c.name)).toEqual(['t9/hosted/cover.webp', 't9/hosted/bg.webp', 't9/hosted/ana.webp'])
+    expect(db.refChecks.every(c => c.bucket === 'tenant-assets' && c.at > deleteIdx)).toBe(true)
+    expect(db.removed).toEqual([{ bucket: 'tenant-assets', paths: ['t9/hosted/bg.webp', 't9/hosted/ana.webp'] }])
+  })
+
+  it('si la comprobación falla, no borra nada', async () => {
+    ctxMock.mockResolvedValue({ user_id: 'u1', role: 'agent_owner', tenant_id: 't9', agent_id: 'a1' })
+    const db = fakeDb({ tables: channelTables(), referenced: 'error' })
+    expect(await deleteChannelPermanently('ch1')).toEqual({ ok: true })
+    expect(db.removed).toEqual([])
+  })
+
   it('un error de Storage se registra y el borrado sigue siendo un éxito', async () => {
     ctxMock.mockResolvedValue({ user_id: 'u1', role: 'agent_owner', tenant_id: 't9', agent_id: 'a1' })
     const db = fakeDb({ tables: channelTables(), removeError: { message: 'boom' } })
@@ -291,37 +323,43 @@ describe('deleteStudioImage', () => {
     imageMock.mockResolvedValue(image)
   })
 
-  it('borra todos sus archivos si ninguna edición la usa de portada', async () => {
-    const db = fakeDb({ tables: { newsletter_editions: editions(false) } })
+  it('borra todos sus archivos si nada los referencia, después de borrar la fila', async () => {
+    const db = fakeDb()
     expect(await deleteStudioImage('img1')).toEqual({ ok: true, data: { id: 'img1' } })
     expect(db.removed).toEqual([{ bucket: 'studio-images', paths: ['t1/ref-1.png', 't1/bg-1.png', 't1/final-1.png'] }])
-
-    const lookup = db.calls.find(c => c.table === 'newsletter_editions')!
-    expect(has(lookup, 'tenant_id', 't1')).toBe(true)
-    expect(has(lookup, 'cover_image_url', '%/studio-images/t1/final-1.png')).toBe(true)
+    const deleteIdx = db.calls.findIndex(c => c.table === 'studio_images' && c.op === 'delete')
+    expect(deleteIdx).toBeGreaterThan(-1)
+    expect(db.refChecks).toHaveLength(3)
+    expect(db.refChecks.every(c => c.bucket === 'studio-images' && c.at > deleteIdx)).toBe(true)
   })
 
   it('conserva la imagen final si una edición la usa de portada', async () => {
-    const db = fakeDb({ tables: { newsletter_editions: editions(true) } })
+    const db = fakeDb({ referenced: ['t1/final-1.png'] })
     expect((await deleteStudioImage('img1')).ok).toBe(true)
     expect(db.removed).toEqual([{ bucket: 'studio-images', paths: ['t1/ref-1.png', 't1/bg-1.png'] }])
     // La fila sí se borra: la biblioteca deja de listarla.
     expect(db.calls.some(c => c.table === 'studio_images' && c.op === 'delete')).toBe(true)
   })
 
+  it('si la comprobación falla, conserva todos sus archivos', async () => {
+    const db = fakeDb({ referenced: 'throw' })
+    expect((await deleteStudioImage('img1')).ok).toBe(true)
+    expect(db.removed).toEqual([])
+  })
+
   it('si la fila no se borra, no toca Storage', async () => {
     const db = fakeDb({
       tables: {
-        newsletter_editions: editions(false),
         studio_images: () => ({ data: null, error: { message: 'rls' } }),
       },
     })
     expect((await deleteStudioImage('img1')).ok).toBe(false)
+    expect(db.refChecks).toEqual([])
     expect(db.removed).toEqual([])
   })
 
   it('un error de Storage se registra y el borrado sigue siendo un éxito', async () => {
-    fakeDb({ tables: { newsletter_editions: editions(false) }, removeError: { message: 'boom' } })
+    fakeDb({ removeError: { message: 'boom' } })
     expect((await deleteStudioImage('img1')).ok).toBe(true)
     expect(JSON.parse(errSpy.mock.calls[0][0] as string)).toMatchObject({ service: 'studio-image-cleanup', error: 'boom' })
   })

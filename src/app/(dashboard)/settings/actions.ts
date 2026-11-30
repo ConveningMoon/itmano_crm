@@ -19,7 +19,7 @@ import { scheduleItemsReconcile } from '@/lib/paddle/manage'
 import { normalizeLocalPart } from '@/lib/email/sender-address'
 import { canRequestPlanChange, REQUEST_BLOCKED_MESSAGE } from '@/lib/subscriptions/request-guard'
 import { columns } from '@/lib/supabase/columns'
-import { isUrlReferencedByEdition } from '@/lib/storage/edition-references'
+import { filterUnreferenced } from '@/lib/storage/references'
 
 const LANGUAGE_ENUM = SUPPORTED_LANGUAGE_CODES as [string, ...string[]]
 
@@ -989,18 +989,27 @@ const MAX_COVER_BYTES = 4 * 1024 * 1024 // 4 MB
 const COVER_COLUMNS   = columns('agents', ['id', 'cover_photo_url'])
 
 // Borra la portada anterior de un agente (best-effort — nunca falla la action).
-// Una edición de newsletter copia esa URL en `author_avatar_url` al firmar y la
-// sigue mostrando: mientras alguna la use, el archivo se conserva. La guarda va
-// aquí y no en removeOldLogoObject, que también limpia el logo del tenant.
+// Se llama DESPUÉS de borrar o actualizar la fila del agente: mientras la fila
+// apunta a la portada, el archivo cuenta como referenciado. Si algo más la
+// sigue mencionando —una edición de newsletter la copia en `author_avatar_url`
+// al firmar— el archivo se conserva (src/lib/storage/references.ts). La guarda
+// va aquí y no en removeOldLogoObject, que también limpia el logo del tenant.
 async function removeOldCoverObject(
   supabase: ReturnType<typeof createAdminClient>,
   tenantId: string,
   oldUrl: string | null | undefined,
 ): Promise<void> {
-  if (!oldUrl) return
+  const path = logoPathFromPublicUrl(oldUrl)
+  if (!path) return
   try {
-    if (await isUrlReferencedByEdition(supabase, tenantId, 'author_avatar_url', { equals: oldUrl })) return
-    await removeOldLogoObject(supabase, oldUrl)
+    const removable = await filterUnreferenced(supabase, LOGO_BUCKET, [path])
+    if (removable.length === 0) return
+    const { error } = await supabase.storage.from(LOGO_BUCKET).remove(removable)
+    if (error) {
+      console.error(JSON.stringify({
+        service: 'agent-cover-cleanup', tenant_id: tenantId, path, error: error.message,
+      }))
+    }
   } catch (e) {
     console.error(JSON.stringify({
       service: 'agent-cover-cleanup', tenant_id: tenantId,

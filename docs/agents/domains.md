@@ -149,6 +149,24 @@ ruta en `src/app/api/img/[bucket]/[...path]/route.ts`.
   (la de A&J lee `properties` por REST anónimo) migra cambiando sólo el prefijo.
   El prompt de integración de newsletters ya lo explica (sección "Imágenes").
 
+## Borrar archivos de Storage
+
+Un archivo público (`property-media`, `newsletter-media`, `tenant-assets`,
+`studio-images`) se borra sólo si ningún texto de la base lo menciona. El
+criterio vive en Postgres y es el mismo para todo:
+`public.is_storage_object_referenced(bucket, name)` por objeto,
+`storage_objects_still_orphaned(bucket, names, min_age)` por lote y
+`find_storage_orphans(min_age)` para la detección diaria (migraciones
+`fase04_storage` y `fase04_storage_referencias`; sólo `service_role`).
+
+- En código usa `filterUnreferenced(db, bucket, names)`
+  (`src/lib/storage/references.ts`) antes de cada `remove`, **después** de
+  borrar o actualizar la fila dueña: antes, esa fila lo sigue referenciando y no
+  se borraría nunca. Si la comprobación falla, el archivo se conserva.
+- Lo que quede lo reporta `/admin/operacion` (huérfanos de más de 7 días); el
+  botón "Borrar huérfanos" recomprueba cada lote revisado con
+  `storage_objects_still_orphaned` antes de borrar.
+
 ## Newsletters
 
 Cada tenant tiene una newsletter implícita: una fila de
