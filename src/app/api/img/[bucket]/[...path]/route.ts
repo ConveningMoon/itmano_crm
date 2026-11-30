@@ -1,5 +1,9 @@
 import sharp from 'sharp'
-import { parseImageRoute, type ImageRouteBucket } from '@/lib/images/image-route'
+import {
+  canonicalImageRoutePath,
+  parseImageRoute,
+  type ImageRouteBucket,
+} from '@/lib/images/image-route'
 
 // GET /api/img/<bucket>/<ruta>?w=<ancho>[&fmt=jpeg]
 //
@@ -20,6 +24,11 @@ import { parseImageRoute, type ImageRouteBucket } from '@/lib/images/image-route
 /** Tope de descarga del original. Más grande → se redirige al original. */
 const MAX_SOURCE_BYTES = 15 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 15_000
+/**
+ * Tope de píxeles de entrada (50 MP): una imagen pequeña en bytes pero enorme
+ * en píxeles (bomba de descompresión) no llega a decodificarse.
+ */
+const SHARP_INPUT = { limitInputPixels: 50_000_000 } as const
 
 // Rutas únicas por subida (crypto.randomUUID()): una URL nunca cambia de
 // contenido, así que la variante puede vivir un año.
@@ -42,7 +51,10 @@ function plain(status: number, cacheControl: string, body: string): Response {
   })
 }
 
-/** Lo que no se transforma (GIF, SVG, animadas, enormes) se sirve tal cual. */
+/**
+ * Lo que no se transforma (GIF, SVG, animadas, enormes, lo que sharp no puede
+ * leer) se sirve tal cual.
+ */
 function toOriginal(originalUrl: string): Response {
   return new Response(null, {
     status: 302,
@@ -91,14 +103,23 @@ export async function GET(
   const route = parseImageRoute([bucket, ...(path ?? [])], url.searchParams)
   if (!route.ok) return plain(404, CACHE_NOT_FOUND, 'Not found')
 
-  // URL canónica obligatoria: el CDN sólo ve las 10 variantes permitidas por
-  // imagen. Se compara la query cruda para que `?w=640&` o un orden distinto
-  // no sean otra clave de caché.
-  if (!route.isCanonical || url.search !== `?${route.canonicalQuery}`) {
+  // URL canónica obligatoria: el CDN sólo ve una ruta y 10 variantes por
+  // imagen. Next entrega `params` decodificados, así que `%61bc.webp` y
+  // `abc.webp` llegarían al mismo objeto con otra clave de caché: la ruta se
+  // recodifica con `encodeURIComponent` por segmento (la misma forma que emite
+  // `imageRouteUrl()`) y se compara la ruta y la query crudas. Un único 308
+  // corrige ambas. Sin bucle: la ruta canónica sólo contiene caracteres que el
+  // parser de URL deja intactos, así que la petición redirigida ya coincide.
+  const canonicalPath = canonicalImageRoutePath(route.bucket, route.objectPath.split('/'))
+  if (
+    url.pathname !== canonicalPath ||
+    !route.isCanonical ||
+    url.search !== `?${route.canonicalQuery}`
+  ) {
     return new Response(null, {
       status: 308,
       headers: {
-        Location: `${url.pathname}?${route.canonicalQuery}`,
+        Location: `${canonicalPath}?${route.canonicalQuery}`,
         'Cache-Control': CACHE_PASSTHROUGH,
       },
     })
@@ -155,14 +176,17 @@ export async function GET(
   }
   if (!source) return toOriginal(originalUrl)
 
+  // Cualquier fallo de sharp (formato no soportado, más píxeles que el tope,
+  // archivo dañado) sirve el original: el navegador quizá sí lo muestre, y un
+  // 502 no-store haría que cada visita volviera a descargarlo y procesarlo.
   let output: Buffer
   try {
-    const metadata = await sharp(source).metadata()
+    const metadata = await sharp(source, SHARP_INPUT).metadata()
     // Animada (WebP/AVIF con varios frames): redimensionarla perdería la
     // animación, así que se sirve el original.
     if ((metadata.pages ?? 1) > 1) return toOriginal(originalUrl)
 
-    const pipeline = sharp(source)
+    const pipeline = sharp(source, SHARP_INPUT)
       .rotate()
       .resize({ width: route.width, withoutEnlargement: true })
     output =
@@ -170,7 +194,7 @@ export async function GET(
         ? await pipeline.flatten({ background: '#ffffff' }).jpeg({ quality: 78, mozjpeg: true }).toBuffer()
         : await pipeline.webp({ quality: 75 }).toBuffer()
   } catch {
-    return plain(502, NO_STORE, 'No se pudo procesar la imagen')
+    return toOriginal(originalUrl)
   }
 
   // Uint8Array y no el Buffer directo: ver src/app/api/properties/media/route.ts.

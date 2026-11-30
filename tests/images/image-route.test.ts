@@ -5,6 +5,7 @@ import {
   DEFAULT_IMAGE_ROUTE_WIDTH,
   imageRouteSrcSet,
   imageRouteUrl,
+  canonicalImageRoutePath,
   parseImageRoute,
 } from '@/lib/images/image-route'
 
@@ -196,6 +197,20 @@ describe('imageRouteUrl', () => {
     expect(imageRouteUrl(signed, 640, opts)).toBe(signed)
     const bucketOnly = `${PUBLIC}/property-media/`
     expect(imageRouteUrl(bucketOnly, 640, opts)).toBe(bucketOnly)
+  })
+
+  it('recodifica cada segmento con encodeURIComponent (forma canónica de la ruta)', () => {
+    expect(imageRouteUrl(`${PUBLIC}/property-media/t1/a+b@c%2Cd.webp`, 640, opts))
+      .toBe('/api/img/property-media/t1/a%2Bb%40c%2Cd.webp?w=640')
+    expect(imageRouteUrl(`${PUBLIC}/property-media/t1/%61bc.webp`, 640, opts))
+      .toBe('/api/img/property-media/t1/abc.webp?w=640')
+    expect(canonicalImageRoutePath('property-media', ['t1', 'foto uno.webp']))
+      .toBe('/api/img/property-media/t1/foto%20uno.webp')
+  })
+
+  it('ruta con % mal formado → igual', () => {
+    const broken = `${PUBLIC}/property-media/t1/100%.webp`
+    expect(imageRouteUrl(broken, 640, opts)).toBe(broken)
   })
 
   it('null/undefined → null', () => {

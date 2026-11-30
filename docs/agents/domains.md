@@ -127,11 +127,16 @@ ruta en `src/app/api/img/[bucket]/[...path]/route.ts`.
   blanco para Open Graph y correos.
 - URL canónica obligatoria: otro `w`, `w` ausente (1280), otro `fmt`, otro orden
   o parámetros extra → `308` a la canónica. Así hay como mucho 10 variantes por
-  imagen y variar la query no fuerza descargas del original.
+  imagen y variar la query no fuerza descargas del original. La ruta también es
+  canónica: cada segmento con `encodeURIComponent` (`canonicalImageRoutePath`);
+  `%61bc.webp` u otra codificación → el mismo `308`, una sola vez. Construye
+  las URLs siempre con `imageRouteUrl`, que emite esa forma.
 - Caché: un año `immutable` en los buckets de rutas únicas por subida; un día con
   `stale-while-revalidate` en `studio-images` (se sobrescribe `final.png`); 404
-  del original, 60 s; errores, `502 no-store`. GIF, SVG, animadas, no imágenes
-  u originales de más de 15 MB → `302` al original.
+  del original, 60 s; errores de red, `502 no-store`. GIF, SVG, animadas, no
+  imágenes, originales de más de 15 MB o lo que sharp no puede procesar
+  (formato no soportado, más de 50 MP con `limitInputPixels`) → `302` al
+  original con una hora de caché.
 - Bajo `/api`: el matcher de `src/proxy.ts` la excluye y funciona igual en
   `app.itmano.com` y en los subdominios alojados.
 - Uso en código: `imageRouteUrl(url, ancho)` (relativa) e `imageRouteSrcSet` en

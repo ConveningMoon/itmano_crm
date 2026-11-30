@@ -75,6 +75,17 @@ function canonicalQueryFor(width: number, format: ImageRouteFormat): string {
 }
 
 /**
+ * Ruta canónica `/api/img/<bucket>/<seg>/<seg>` para segmentos ya
+ * decodificados: cada uno con `encodeURIComponent`. Una sola codificación por
+ * objeto, para que `%61bc.webp` y `abc.webp` no sean dos claves de caché del
+ * CDN. `imageRouteUrl()` emite exactamente esta forma y el route handler
+ * redirige (308) cualquier otra.
+ */
+export function canonicalImageRoutePath(bucket: string, segments: readonly string[]): string {
+  return `/api/img/${encodeURIComponent(bucket)}/${segments.map(encodeURIComponent).join('/')}`
+}
+
+/**
  * Valida `[bucket, ...segmentos]` (ya decodificados, como los da Next en
  * `params`) y la query. La ruta del objeto no admite segmentos vacíos, `.`,
  * `..`, `/` ni `\` dentro de un segmento, ni pasar de 512 caracteres.
@@ -157,7 +168,8 @@ export type ImageRouteUrlOptions = {
 
 /**
  * `{ bucket, path }` si la URL es de Storage público del proyecto actual y de
- * un bucket permitido; `null` si no. `path` queda codificado tal cual viene.
+ * un bucket permitido; `null` si no. `path` queda codificado tal cual viene;
+ * `imageRouteUrl()` lo decodifica y lo vuelve a codificar en forma canónica.
  */
 function parseStoragePublicUrl(
   url: string,
@@ -184,6 +196,18 @@ function parseStoragePublicUrl(
 }
 
 /**
+ * Segmentos decodificados de una ruta de Storage, como los entregaría Next en
+ * `params`; `null` si alguno trae un `%` mal formado.
+ */
+function decodePathSegments(path: string): string[] | null {
+  try {
+    return path.split('/').map((segment) => decodeURIComponent(segment))
+  } catch {
+    return null
+  }
+}
+
+/**
  * Reescribe una URL pública de Storage del proyecto actual a la ruta de
  * imágenes. Cualquier otra URL se devuelve igual; `null`/`undefined` → `null`.
  * Relativa por defecto, para que local y previews usen su propia ruta.
@@ -199,8 +223,10 @@ export function imageRouteUrl(
     opts.supabaseUrl ?? process.env.NEXT_PUBLIC_SUPABASE_URL,
   )
   if (!parsed) return url
+  const segments = decodePathSegments(parsed.path)
+  if (!segments) return url
   const query = canonicalQueryFor(canonicalWidth(width), opts.format === 'jpeg' ? 'jpeg' : 'webp')
-  const relative = `/api/img/${parsed.bucket}/${parsed.path}?${query}`
+  const relative = `${canonicalImageRoutePath(parsed.bucket, segments)}?${query}`
   if (!opts.absolute) return relative
   return `${(opts.origin ?? appOrigin()).replace(/\/+$/, '')}${relative}`
 }
@@ -215,9 +241,8 @@ export function imageRouteSrcSet(
   opts: ImageRouteUrlOptions = {},
 ): string | undefined {
   if (url == null) return undefined
-  if (!parseStoragePublicUrl(url, opts.supabaseUrl ?? process.env.NEXT_PUBLIC_SUPABASE_URL)) {
-    return undefined
-  }
+  const parsed = parseStoragePublicUrl(url, opts.supabaseUrl ?? process.env.NEXT_PUBLIC_SUPABASE_URL)
+  if (!parsed || !decodePathSegments(parsed.path)) return undefined
   const canonical = [...new Set(widths.map(canonicalWidth))].sort((a, b) => a - b)
   if (canonical.length === 0) return undefined
   return canonical.map((w) => `${imageRouteUrl(url, w, opts)} ${w}w`).join(', ')
