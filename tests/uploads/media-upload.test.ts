@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { MAX_FILE_BYTES_PER_REQUEST, VERCEL_BODY_LIMIT_BYTES } from '@/lib/uploads/limits'
+import { IMAGE_QUALITY, MAX_FILE_BYTES_PER_REQUEST, MAX_IMAGE_DIMENSION, VERCEL_BODY_LIMIT_BYTES } from '@/lib/uploads/limits'
 import { formatMb, mensajeArchivoGrande, postMedia, readUploadResponse } from '@/lib/uploads/media-upload'
-import { PASS_THROUGH_BYTES, dimensionesDestino, prepareImageForUpload } from '@/lib/uploads/prepare-image'
+import { INTENTOS, PASS_THROUGH_BYTES, dimensionesDestino, prepareImageForUpload } from '@/lib/uploads/prepare-image'
 
 const MB = 1024 * 1024
 
@@ -18,6 +18,32 @@ describe('límites', () => {
 
   it('lo que se deja pasar sin tocar cabe siempre en una petición', () => {
     expect(PASS_THROUGH_BYTES).toBeLessThan(MAX_FILE_BYTES_PER_REQUEST)
+  })
+
+  it('las imágenes se guardan a 1920 px y calidad 78', () => {
+    expect(MAX_IMAGE_DIMENSION).toBe(1920)
+    expect(IMAGE_QUALITY).toBe(78)
+  })
+})
+
+describe('escalera de reducción en el navegador', () => {
+  it('empieza en el techo del servidor y baja de lado y de calidad', () => {
+    expect(INTENTOS).toEqual([
+      { lado: MAX_IMAGE_DIMENSION, calidad: 0.85 },
+      { lado: 1600, calidad: 0.78 },
+      { lado: 1280, calidad: 0.72 },
+    ])
+  })
+
+  it('ningún paso supera el lado máximo del servidor', () => {
+    for (const paso of INTENTOS) expect(paso.lado).toBeLessThanOrEqual(MAX_IMAGE_DIMENSION)
+  })
+
+  it('cada paso es más chico y de menor calidad que el anterior', () => {
+    for (let i = 1; i < INTENTOS.length; i++) {
+      expect(INTENTOS[i].lado).toBeLessThan(INTENTOS[i - 1].lado)
+      expect(INTENTOS[i].calidad).toBeLessThan(INTENTOS[i - 1].calidad)
+    }
   })
 })
 
@@ -89,16 +115,16 @@ describe('mensajes de tamaño', () => {
 
 describe('dimensionesDestino', () => {
   it('reduce conservando la proporción', () => {
-    expect(dimensionesDestino(4000, 3000, 2560)).toEqual({ ancho: 2560, alto: 1920 })
-    expect(dimensionesDestino(3000, 4000, 2560)).toEqual({ ancho: 1920, alto: 2560 })
+    expect(dimensionesDestino(4000, 3000, 1920)).toEqual({ ancho: 1920, alto: 1440 })
+    expect(dimensionesDestino(3000, 4000, 1920)).toEqual({ ancho: 1440, alto: 1920 })
   })
 
   it('no agranda lo que ya es más chico', () => {
-    expect(dimensionesDestino(800, 600, 2560)).toEqual({ ancho: 800, alto: 600 })
+    expect(dimensionesDestino(800, 600, 1920)).toEqual({ ancho: 800, alto: 600 })
   })
 
   it('nunca devuelve una dimensión de 0 px', () => {
-    expect(dimensionesDestino(10000, 1, 2560).alto).toBe(1)
+    expect(dimensionesDestino(10000, 1, 1920).alto).toBe(1)
   })
 })
 

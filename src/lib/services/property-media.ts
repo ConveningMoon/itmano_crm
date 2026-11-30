@@ -1,6 +1,5 @@
 import 'server-only'
-import sharp from 'sharp'
-import { MAX_FILE_BYTES_PER_REQUEST, MAX_IMAGE_DIMENSION } from '@/lib/uploads/limits'
+import { MAX_FILE_BYTES_PER_REQUEST } from '@/lib/uploads/limits'
 
 // Shared by the property-media upload Route Handler (src/app/api/properties/media/route.ts)
 // and the property Server Actions (properties/actions.ts) that reconcile/delete Storage
@@ -29,30 +28,10 @@ export const EXT_BY_TYPE: Record<string, string> = {
 
 export const MEDIA_BUCKET = 'property-media'
 
-// Mirrors the team's batch_to_webp.py defaults: quality 82, method/effort 6,
-// EXIF-based auto-rotation, animated GIFs preserved as animated WebP.
-//
-// Y un techo de resolución. Una foto de móvil moderno llega a 4000 px de ancho
-// y se guardaba entera: la ficha pública mide 1080 px de ancho, así que nadie
-// veía jamás ese detalle y el visitante se descargaba el triple de bytes. 2560
-// cubre una pantalla retina a ancho completo con margen. `withoutEnlargement`
-// deja intactas las que ya son más chicas, y `fit: 'inside'` conserva la
-// proporción sin recortar: la foto que sube el agente es la que se ve.
-// `MAX_IMAGE_DIMENSION` (2560) vive en src/lib/uploads/limits.ts: el navegador
-// aplica el mismo recorte antes de enviar las fotos que no caben en la petición.
-
-export async function convertImageToWebp(bytes: Buffer): Promise<Buffer> {
-  return sharp(bytes, { animated: true })
-    .rotate() // auto-orients from EXIF, then strips the orientation tag
-    .resize({
-      width: MAX_IMAGE_DIMENSION,
-      height: MAX_IMAGE_DIMENSION,
-      fit: 'inside',
-      withoutEnlargement: true,
-    })
-    .webp({ quality: 82, effort: 6 })
-    .toBuffer()
-}
+// La conversión a WebP (rotación EXIF, techo de 1920 px, calidad 78, GIF
+// animados conservados) vive en src/lib/images/convert.ts: la comparten las
+// fotos de propiedades, las newsletters y las imágenes de `tenant-assets`.
+export { convertImageToWebp } from '@/lib/images/convert'
 
 // kebab-case folder name from a property slug (each property gets its own folder).
 export function sanitizeSlugFolder(raw: string | null | undefined): string | null {

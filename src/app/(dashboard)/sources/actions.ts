@@ -15,6 +15,7 @@ import { createPlatformRequest } from '@/lib/services/platform-requests'
 import { HostedPageConfigSchema } from '@/lib/hosted-page'
 import { buildIntegrationPrompt, getFitCatalog } from '@/lib/services/integration-prompt'
 import { getBusinessProfile } from '@/lib/data/business-profile'
+import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
 
 // ─── Página alojada del canal (constructor — migración 060) ───────────────────
 // Guarda acquisition_channels.hosted_page. La escribe quien puede escribir la
@@ -109,7 +110,13 @@ export async function requestPageBuild(
 
 // ─── Imagen de la página alojada (bucket tenant-assets) ───────────────────────
 // Portada del material, foto del agente, etc. Igual patrón que el logo del
-// tenant: bucket público, path por tenant, service role.
+// tenant: bucket público, path por tenant, service role. Se guardan en WebP de
+// 1920 px como mucho (src/lib/images/convert.ts): estas imágenes sólo se pintan
+// en la página alojada, nunca en correos, así que WebP no limita a nadie.
+//
+// Importar la conversión carga sharp en todo este módulo, y con él en cada ruta
+// que importa alguna acción de aquí (/sources, /sources/[slug], /leads/[id],
+// /properties/[id]): todas declaran SHARP_NATIVE en next.config.ts.
 
 const HOSTED_IMG_BUCKET = 'tenant-assets'
 const MAX_IMG_BYTES = 4 * 1024 * 1024 // 4 MB
@@ -133,13 +140,19 @@ export async function uploadHostedImage(
   if (!IMG_EXT[file.type]) return { ok: false, error: 'La imagen debe ser PNG, JPG o WebP.' }
   if (file.size > MAX_IMG_BYTES) return { ok: false, error: 'La imagen supera el máximo de 4 MB.' }
 
+  let webp: Buffer
+  try {
+    webp = await convertImageToWebp(Buffer.from(await file.arrayBuffer()))
+  } catch {
+    return { ok: false, error: 'No se pudo procesar la imagen. Verifica que el archivo no esté dañado.' }
+  }
+
   const supabase = createAdminClient()
-  const path = `${ctx.tenant_id}/hosted/${crypto.randomUUID()}.${IMG_EXT[file.type]}`
-  const bytes = Buffer.from(await file.arrayBuffer())
+  const path = `${ctx.tenant_id}/hosted/${crypto.randomUUID()}.webp`
 
   const { error } = await supabase.storage
     .from(HOSTED_IMG_BUCKET)
-    .upload(path, bytes, { contentType: file.type, upsert: false })
+    .upload(path, webpBlob(webp), { contentType: 'image/webp', upsert: false })
   if (error) return { ok: false, error: error.message }
 
   const { data: pub } = supabase.storage.from(HOSTED_IMG_BUCKET).getPublicUrl(path)

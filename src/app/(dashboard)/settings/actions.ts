@@ -11,6 +11,7 @@ import {
 } from '@/lib/data/business-profile'
 import { findAuthUserByEmail, normalizeEmail } from '@/lib/auth/admin-users'
 import { detectCutout } from '@/lib/studio/agent-photo'
+import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
 import { SUPPORTED_LANGUAGE_CODES } from '@/lib/config'
 import { PLANS } from '@/lib/plans'
 import { assertEntitlement } from '@/lib/subscriptions/entitlements-server'
@@ -967,8 +968,10 @@ export async function saveBusinessProfile(
 // que hace verificable a la newsletter por construcción, no por instrucción.
 //
 // ─── Portada del agente (bucket tenant-assets) ────────────────────────────────
-// Ruta: <tenant_id>/agents/<agent_id>/cover-<uuid>.<ext>. La sube el propio
-// agente (requireSelfOrManager), igual que su descripción: es su foto.
+// Ruta: <tenant_id>/agents/<agent_id>/cover-<uuid>.webp. La sube el propio
+// agente (requireSelfOrManager), igual que su descripción: es su foto. Se
+// guarda en WebP de 1920 px como mucho (src/lib/images/convert.ts), con el
+// canal alfa intacto para los recortes; no va en correos.
 //
 // Se guarda si el archivo traía transparencia real para no reanalizarlo en cada
 // render — el Estudio decide con eso entre usarla recortada o dentro de un
@@ -1009,12 +1012,20 @@ export async function updateAgentCoverPhoto(
   if (!agent) return { ok: false, error: 'El agente no existe.' }
 
   const bytes  = Buffer.from(await file.arrayBuffer())
+  // El recorte se detecta sobre el archivo original, antes de recomprimir: la
+  // conversión con pérdida no debe decidir si la foto traía transparencia.
   const cutout = await detectCutout(bytes)
-  const path   = `${tenantId}/agents/${agentId}/cover-${crypto.randomUUID()}.${COVER_EXT_BY_TYPE[file.type]}`
+  let webp: Buffer
+  try {
+    webp = await convertImageToWebp(bytes)
+  } catch {
+    return { ok: false, error: 'No se pudo procesar la foto. Verifica que el archivo no esté dañado.' }
+  }
+  const path = `${tenantId}/agents/${agentId}/cover-${crypto.randomUUID()}.webp`
 
   const { error: uploadErr } = await supabase.storage
     .from(LOGO_BUCKET)
-    .upload(path, bytes, { contentType: file.type, upsert: false })
+    .upload(path, webpBlob(webp), { contentType: 'image/webp', upsert: false })
   if (uploadErr) return { ok: false, error: uploadErr.message }
 
   const { data: pub } = supabase.storage.from(LOGO_BUCKET).getPublicUrl(path)

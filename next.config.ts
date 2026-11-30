@@ -121,6 +121,15 @@ const nextConfig: NextConfig = {
     "/api/properties/media": SHARP_NATIVE,
     // Ruta de imágenes (fase 4): redimensiona con sharp en cada variante nueva.
     "/api/img/[bucket]/[...path]": SHARP_NATIVE,
+    // Fase 4: las subidas de newsletters y de páginas alojadas pasan a WebP
+    // (src/lib/images/convert.ts). sources/actions.ts importa la conversión a
+    // nivel de módulo, así que la cargan todas las rutas que importan alguna
+    // acción suya: /sources, /sources/[slug] y /leads/[id] (/properties/[id]
+    // ya está arriba).
+    "/api/newsletters/media": SHARP_NATIVE,
+    "/sources": SHARP_NATIVE,
+    "/sources/[slug]": SHARP_NATIVE,
+    "/leads/[id]": SHARP_NATIVE,
   },
   experimental: {
     // Sin caché de disco de Turbopack en `next build`. Desde Next 16.3 viene

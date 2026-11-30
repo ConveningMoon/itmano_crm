@@ -1,6 +1,6 @@
 // Reduce en el navegador las fotos que no caben en una petición a Vercel.
 //
-// El servidor ya deja cada foto en WebP de 2560 px como mucho (sharp,
+// El servidor ya deja cada foto en WebP de 1920 px como mucho (sharp,
 // `convertImageToWebp`), pero para eso la foto original tiene que llegar, y una
 // de móvil o de cámara pesa 5-12 MB contra un techo de 4.5 MB (ver limits.ts).
 // Hacemos aquí, antes de enviar, el mismo recorte que haría el servidor: lo que
@@ -15,13 +15,14 @@ import { formatMb, mensajeArchivoGrande } from './media-upload'
 /** Por debajo de esto no se toca la imagen: el servidor se encarga. */
 export const PASS_THROUGH_BYTES = 3 * 1024 * 1024
 
-// De más a menos calidad: se prueba cada paso hasta que el resultado cabe.
-const INTENTOS: ReadonlyArray<{ lado: number; calidad: number }> = [
-  { lado: MAX_IMAGE_DIMENSION, calidad: 0.88 },
-  { lado: 2048, calidad: 0.82 },
+// De más a menos calidad: se prueba cada paso hasta que el resultado cabe. El
+// primero es el techo del servidor; ningún paso lo supera, porque el servidor
+// recortaría igual lo que sobrara.
+export const INTENTOS: ReadonlyArray<{ lado: number; calidad: number }> = [
+  { lado: MAX_IMAGE_DIMENSION, calidad: 0.85 },
   { lado: 1600, calidad: 0.78 },
   { lado: 1280, calidad: 0.72 },
-]
+].filter(paso => paso.lado <= MAX_IMAGE_DIMENSION)
 
 export type PreparedImage = { ok: true; file: File } | { ok: false; error: string }
 
