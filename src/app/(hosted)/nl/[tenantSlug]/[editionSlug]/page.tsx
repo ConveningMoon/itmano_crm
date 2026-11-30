@@ -17,6 +17,7 @@ import { SubscribeForm } from '../subscribe-form'
 import { EditionViewBeacon } from './edition-view-beacon'
 import { EditionJsonLd } from './edition-jsonld'
 import { alMenosUnParametro, hostedTag } from '@/lib/hosted-cache'
+import { imageRouteUrl } from '@/lib/images/image-route'
 
 // instant = false a propósito: la página espera sus params fuera de un
 // <Suspense> para poder responder 404 de verdad. Los slugs que lista
@@ -108,7 +109,14 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
       title: edition.title,
       ...(edition.dek ? { description: edition.dek } : {}),
       url: canonical,
-      images: [{ url: edition.cover_image_url }],
+      // Absoluta, 1280 px y JPEG: WhatsApp, Facebook y LinkedIn no siempre
+      // muestran WebP y algunos rechazan imágenes pesadas. El marcador
+      // estático (`/itmano_banner.webp`) no es de Storage: queda relativo y se
+      // resuelve contra metadataBase, como antes.
+      images: [{
+        url: imageRouteUrl(edition.cover_image_url, 1280, { absolute: true, format: 'jpeg' })
+          ?? edition.cover_image_url,
+      }],
       ...(edition.published_at ? { publishedTime: edition.published_at } : {}),
       // Las dos firmas cuando las hay: Open Graph acepta varios autores y la
       // edición puede llevar persona, agencia o ambas (113).

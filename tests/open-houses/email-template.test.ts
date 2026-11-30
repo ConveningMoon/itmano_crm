@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import { renderOpenHouseEmail, type OpenHouseEmailInput } from '@/lib/open-houses/email-template'
-import { propertyEmailImages } from '@/lib/services/open-house-email'
+import {
+  openHouseEmailImageUrls, propertyEmailImages, renderOpenHouseEmailForLead, type OpenHouseEmailContext,
+} from '@/lib/services/open-house-email'
 import { inferTimeZoneFromAreas, businessTimeZone } from '@/lib/time-zones'
 
 // La plantilla del correo de open house: botones en lugar de enlaces, las
@@ -70,6 +72,46 @@ describe('fotos', () => {
   it('portada y las dos primeras de la galería, sin repetidas', () => {
     expect(propertyEmailImages('https://a', ['https://a', 'https://b', 'https://c', 'https://d'])).toEqual(['https://a', 'https://b', 'https://c'])
     expect(propertyEmailImages(null, ['javascript:x', 'https://b'])).toEqual(['https://b'])
+  })
+})
+
+// Las fotos del correo salen por /api/img: absolutas (un correo no tiene
+// origen), 640 px y JPEG (Outlook no muestra WebP). El logo va tal cual.
+describe('fotos del correo por /api/img', () => {
+  const SUPA   = 'https://proyecto.supabase.co'
+  const ORIGIN = 'https://app.example.com'
+  const foto   = (n: number) => `${SUPA}/storage/v1/object/public/property-media/t1/p1/${n}.webp`
+  const ruta   = (n: number) => `${ORIGIN}/api/img/property-media/t1/p1/${n}.webp?w=640&fmt=jpeg`
+  const logo   = `${SUPA}/storage/v1/object/public/tenant-assets/t1/logo.png`
+
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('las de Storage pasan a 640 px JPEG absolutas; las demás quedan igual', () => {
+    expect(openHouseEmailImageUrls([foto(1), 'https://otro.example.com/2.jpg', foto(3)], { origin: ORIGIN, supabaseUrl: SUPA }))
+      .toEqual([ruta(1), 'https://otro.example.com/2.jpg', ruta(3)])
+  })
+
+  it('el correo renderizado lleva las copias JPEG y el logo original', () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', SUPA)
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', ORIGIN)
+    const ctx: OpenHouseEmailContext = {
+      openHouse: { id: 'oh1', startsAt: '2026-10-03T15:00:00Z', endsAt: '2026-10-03T18:00:00Z', timezone: 'America/New_York', publicNotes: null },
+      property:  { title: 'Casa Azul', address: '1 Main St, Norfolk, VA', images: [foto(1), foto(2), foto(3)], publicUrl: '' },
+      brand:     { name: 'Equipo', slug: 'equipo', logoUrl: logo, accent: '#C9A96E' },
+      senderAgent: null,
+      baseUrl:   ORIGIN,
+    }
+    const { html } = renderOpenHouseEmailForLead(ctx, {
+      kind: 'announcement', language: 'es', subject: 'Open house',
+      content: { v: 1, body: 'Hola {{customer_name}}' },
+      lead: { firstName: 'Ana' },
+      agent: { name: 'Luis', email: 'luis@example.com', signature: null },
+      unsubscribeUrl: `${ORIGIN}/unsubscribe?x=1`,
+      rsvpToken: null, rsvpEnabled: true,
+    })
+    for (const n of [1, 2, 3]) expect(html).toContain(`src="${ruta(n).replace('&', '&amp;')}"`)
+    expect(html).not.toContain(foto(1))
+    expect(html).toContain(`src="${logo}"`)
   })
 })
 

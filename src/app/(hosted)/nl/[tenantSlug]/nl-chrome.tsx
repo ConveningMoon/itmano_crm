@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import type { PublicTenant } from './shared'
+import { imageRouteUrl } from '@/lib/images/image-route'
 
 // Cromado compartido de las tres páginas públicas de newsletters — mismo tema
 // claro editorial y misma paleta que el catálogo de propiedades
@@ -32,7 +33,7 @@ export function Masthead({ tenant, P }: { tenant: PublicTenant; P: Pal }) {
         <Link href={`/nl/${tenant.slug}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '12px', textDecoration: 'none' }}>
           {tenant.logo_url ? (
             /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={tenant.logo_url} alt={tenant.name} style={{ height: '36px', width: 'auto', display: 'block' }} />
+            <img src={imageRouteUrl(tenant.logo_url, 320) ?? undefined} alt={tenant.name} style={{ height: '36px', width: 'auto', display: 'block' }} />
           ) : (
             <span style={{ width: '36px', height: '36px', borderRadius: '9px', background: `${P.accent}22`, border: `1px solid ${P.accent}66`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '15px', fontWeight: 800, color: P.accent }}>
               {tenant.name.trim().slice(0, 1).toUpperCase()}

@@ -98,13 +98,51 @@ servidor. Cuando otro host consuma imágenes, añádelo deliberadamente a
 Vercel rechaza con `413` (texto plano, antes de ejecutar el código) todo cuerpo
 de función de más de 4.5 MB. Por eso las subidas a `/api/properties/media` y
 `/api/newsletters/media` usan `postMedia` y `prepareImageForUpload`
-(`src/lib/uploads/`): el navegador reduce las fotos pesadas a WebP de 2560 px
-antes de enviar y los errores dicen la verdad. El máximo por archivo es
+(`src/lib/uploads/`): el navegador reduce las fotos pesadas a WebP de 1920 px
+antes de enviar y los errores dicen la verdad. En el servidor toda foto se
+recodifica a WebP de 1920 px como máximo, calidad 78 (`MAX_IMAGE_DIMENSION` e
+`IMAGE_QUALITY` en `src/lib/uploads/limits.ts`, conversión en
+`src/lib/images/convert.ts`): fotos de propiedades, imágenes de newsletters
+(editor y portadas de IA) e imágenes de páginas alojadas y foto de agente en
+`tenant-assets`. El logo del tenant NO se convierte: va en los correos de open
+house, donde WebP no se ve, y admite SVG. El máximo por archivo es
 `MAX_FILE_BYTES_PER_REQUEST` (4 MB); un PDF o GIF que lo supere se rechaza con un
 mensaje claro. No hagas `fetch` directo a esas rutas (`tests/uploads` lo vigila).
 Pasar de 4 MB exige saltarse la función con una URL firmada de Storage. Las Server
 Actions con archivos (PDF de IA, secuencias, fuentes, estudio) tienen el mismo
 techo aunque sus mensajes digan 10 MB.
+
+## Imágenes públicas (`/api/img`)
+
+Las imágenes públicas de Storage se sirven redimensionadas desde el dominio de la
+app y cacheadas en el CDN de Vercel, para que cada visita no descargue el
+original de Supabase (egress). Helper puro en `src/lib/images/image-route.ts`;
+ruta en `src/app/api/img/[bucket]/[...path]/route.ts`.
+
+- Forma: `/api/img/<bucket>/<ruta del objeto>?w=<ancho>[&fmt=jpeg]`. Se obtiene
+  cambiando el prefijo `${NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/`
+  por `${appOrigin()}/api/img/`. Buckets: `property-media`, `newsletter-media`,
+  `tenant-assets`, `studio-images`; otro → 404.
+- Anchos: 320, 640, 960, 1280, 1920. Salida WebP; `fmt=jpeg` da JPEG con fondo
+  blanco para Open Graph y correos.
+- URL canónica obligatoria: otro `w`, `w` ausente (1280), otro `fmt`, otro orden
+  o parámetros extra → `308` a la canónica. Así hay como mucho 10 variantes por
+  imagen y variar la query no fuerza descargas del original.
+- Caché: un año `immutable` en los buckets de rutas únicas por subida; un día con
+  `stale-while-revalidate` en `studio-images` (se sobrescribe `final.png`); 404
+  del original, 60 s; errores, `502 no-store`. GIF, SVG, animadas, no imágenes
+  u originales de más de 15 MB → `302` al original.
+- Bajo `/api`: el matcher de `src/proxy.ts` la excluye y funciona igual en
+  `app.itmano.com` y en los subdominios alojados.
+- Uso en código: `imageRouteUrl(url, ancho)` (relativa) e `imageRouteSrcSet` en
+  páginas con `<img>` o `url()` propios; `{ absolute: true, format: 'jpeg' }`
+  para la imagen Open Graph de `/nl` (1280) y las fotos de los correos de open
+  house (640). Lo que ya usa `next/image` no cambia. Una URL que no es de
+  Storage (externa, `/itmano_banner.webp`) se devuelve igual.
+- Las URLs crudas de Storage guardadas en la base y las usadas por sitios
+  externos siguen funcionando; la ruta no las sustituye. Una web hecha a mano
+  (la de A&J lee `properties` por REST anónimo) migra cambiando sólo el prefijo.
+  El prompt de integración de newsletters ya lo explica (sección "Imágenes").
 
 ## Newsletters
 

@@ -1,5 +1,6 @@
 import type { PublicEdition } from './shared'
 import type { Pal } from './nl-chrome'
+import { imageRouteUrl } from '@/lib/images/image-route'
 
 // La firma de una edición: la persona, la agencia, o las dos (migración 113).
 // Compartida por la portada y la página de edición para que la misma firma no
@@ -38,10 +39,12 @@ function Avatar({ name, url, P, size }: { name: string; url: string | null; P: P
     <span style={base}>
       {/* <img> y no next/image: la foto vive en el storage del tenant y estas
           páginas ya sirven así el logo y las portadas (ver nl-chrome), sin
-          depender de que cada host nuevo entre en images.remotePatterns. */}
+          depender de que cada host nuevo entre en images.remotePatterns.
+          Por /api/img a 320 px: el círculo mide como mucho 28 px y el
+          original es una foto de cuerpo entero. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={url}
+        src={imageRouteUrl(url, 320) ?? undefined}
         alt=""
         style={{
           width: '100%', height: '100%', objectFit: 'cover',
