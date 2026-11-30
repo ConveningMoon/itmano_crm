@@ -347,6 +347,8 @@ export async function updateProperty(
     if (capDenied) return capDenied
   }
 
+  // Con el tenant de la fila leída (y ya autorizada): también acota al
+  // super_admin, que opera sobre el tenant de la propiedad.
   const { error } = await db
     .from('properties')
     .update({
@@ -354,6 +356,7 @@ export async function updateProperty(
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
+    .eq('tenant_id', existingRow.tenant_id as string)
 
   if (error) return { ok: false, error: slugError(error.message) }
 
@@ -368,11 +371,14 @@ export async function deleteProperty(
   const ctx = await getCurrentTenantContext()
   const db = createAdminClient()
 
-  const { data: existing } = await db
+  // Como en updateProperty: fuera del super_admin, una propiedad de otro tenant
+  // ni siquiera se lee.
+  let existingQuery = db
     .from('properties')
     .select('tenant_id, created_by_user_id, slug, image_url, gallery, floor_plans, detail_pdf_url')
     .eq('id', id)
-    .maybeSingle()
+  if (ctx.role !== 'super_admin' && ctx.tenant_id) existingQuery = existingQuery.eq('tenant_id', ctx.tenant_id)
+  const { data: existing } = await existingQuery.maybeSingle()
 
   if (!existing) return { ok: false, error: 'Propiedad no encontrada' }
 
@@ -384,7 +390,11 @@ export async function deleteProperty(
   })
   if (denial) return denial
 
-  const { error } = await db.from('properties').delete().eq('id', id)
+  const { error } = await db
+    .from('properties')
+    .delete()
+    .eq('id', id)
+    .eq('tenant_id', existingRow.tenant_id as string)
 
   if (error) return { ok: false, error: error.message }
 
