@@ -26,6 +26,7 @@ import { DEFAULT_TENANT_COLOR } from '@/lib/config'
 import { SettingsBodySkeleton, PlanUsageSkeleton } from './settings-skeleton'
 import { TenantScoringPanel, TenantScoringSkeleton } from './tenant-scoring-panel'
 import { PlanUsageSection } from './plan-usage-section'
+import { StorageUsageSection, StorageUsageSkeleton } from './storage-usage-section'
 import { pageMetadata } from '@/lib/routing/page-titles'
 
 export const metadata = pageMetadata('/settings')
@@ -169,6 +170,13 @@ async function SettingsContent() {
             <PlanUsageSection tenantId={tenantId} ai={aiLimit} />
           </Suspense>
         )}
+        // Tu almacenamiento: sólo owner/super. Suma storage.objects, así que va
+        // en su propio Suspense; el tenant lo lee la sección de la sesión.
+        storageUsage={ctx.role !== 'agent' ? (
+          <Suspense fallback={<StorageUsageSkeleton />}>
+            <StorageUsageSection />
+          </Suspense>
+        ) : null}
         canManageAgents={ctx.role !== 'agent'}
         multiAgent={multiAgent}
         canLinkSelf={canLinkSelf}

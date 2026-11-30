@@ -39,6 +39,9 @@ interface Props {
   // Configuración → Cuenta → "Tu plan", ya renderizado en el servidor con su
   // propio Suspense (lee derechos y uso de la base).
   planUsage: React.ReactNode
+  // Configuración → Cuenta → "Tu almacenamiento", ya renderizado en el servidor
+  // con su propio Suspense. Sólo owner/super_admin; null para el rol 'agent'.
+  storageUsage: React.ReactNode
   canManageAgents: boolean
   multiAgent: boolean
   canLinkSelf: boolean
@@ -64,7 +67,7 @@ interface Props {
 }
 
 export function SettingsClient({
-  tenant, agents, agentAccess, accessCount, businessProfile, scoringPanel, planUsage,
+  tenant, agents, agentAccess, accessCount, businessProfile, scoringPanel, planUsage, storageUsage,
   canManageAgents, multiAgent, canLinkSelf, myAgentId, senderDomain, ownerAgentId, canDeleteAgents, userEmail, userRole,
   aiUsage, aiShowCosts, aiLimit, aiLimitSubtitle, aiByAgent, subscription, billingOptions,
   leadTags, leadTagCounts, telegramStatus,
@@ -146,6 +149,7 @@ export function SettingsClient({
           <SettingsSectionHead title="Cuenta y acceso" description="Tu plan y cómo entras al CRM." />
           <SubscriptionCard subscription={subscription} canManage={canManageAgents} billingOptions={billingOptions} />
           {planUsage}
+          {storageUsage}
           <AccountSection
             userEmail={userEmail}
             userRole={userRole}
