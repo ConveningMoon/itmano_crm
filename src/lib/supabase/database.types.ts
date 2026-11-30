@@ -2950,6 +2950,30 @@ export type Database = {
           },
         ]
       }
+      storage_orphans: {
+        Row: {
+          bucket_id: string
+          detected_at: string
+          name: string
+          object_created_at: string | null
+          size_bytes: number
+        }
+        Insert: {
+          bucket_id: string
+          detected_at?: string
+          name: string
+          object_created_at?: string | null
+          size_bytes?: number
+        }
+        Update: {
+          bucket_id?: string
+          detected_at?: string
+          name?: string
+          object_created_at?: string | null
+          size_bytes?: number
+        }
+        Relationships: []
+      }
       studio_images: {
         Row: {
           agent_id: string | null
@@ -3525,6 +3549,15 @@ export type Database = {
         Args: { p_tenant_id: string }
         Returns: number
       }
+      find_storage_orphans: {
+        Args: { min_age: string }
+        Returns: {
+          bucket_id: string
+          created_at: string
+          name: string
+          size_bytes: number
+        }[]
+      }
       get_my_tenant_id: { Args: never; Returns: string }
       import_all_tag_sequence_steps: {
         Args: { p_sequences: Json; p_tenant_id: string }
@@ -3638,6 +3671,13 @@ export type Database = {
         Returns: undefined
       }
       refresh_quality_bands: { Args: never; Returns: number }
+      refresh_storage_orphans: {
+        Args: never
+        Returns: {
+          bytes: number
+          orphans: number
+        }[]
+      }
       resend_quota_status: { Args: { p_account: string }; Returns: Json }
       rls_jwt_base64url_encode: { Args: { data: string }; Returns: string }
       rls_jwt_sign: { Args: { payload: Json; secret: string }; Returns: string }
@@ -3691,6 +3731,7 @@ export type Database = {
         Args: { p_sequence_ids?: string[]; p_tenant_id?: string }
         Returns: Json
       }
+      storage_reference_texts: { Args: never; Returns: string[] }
       table_grants_snapshot: { Args: never; Returns: Json }
       tenant_channel_metrics: {
         Args: { p_tenant_id: string; p_window_days?: number }
@@ -3702,6 +3743,14 @@ export type Database = {
         Returns: {
           email: string
           tenant_id: string
+        }[]
+      }
+      tenant_storage_usage: {
+        Args: { p_tenant_id: string }
+        Returns: {
+          bucket_id: string
+          bytes: number
+          objects: number
         }[]
       }
     }

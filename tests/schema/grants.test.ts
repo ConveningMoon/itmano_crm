@@ -33,9 +33,11 @@ interface ObjetoConGrants {
 const CRUD = ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
 
 // Tablas a las que `authenticated` no debe poder ni leer: sólo las toca el
-// servidor con service_role. Vacía hoy; una entrada aquí documenta una decisión,
-// no tapa un olvido.
-const SOLO_SERVICE_ROLE: Record<string, string> = {}
+// servidor con service_role. Una entrada aquí documenta una decisión, no tapa un
+// olvido.
+const SOLO_SERVICE_ROLE: Record<string, string> = {
+  storage_orphans: 'fase 4: rutas de Storage de todos los tenants; sólo el cron y el panel de operación (20261130120000)',
+}
 
 // Tablas de `public` sin RLS. Vacía a propósito: AGENTS.md exige RLS en toda
 // tabla de datos de aplicación.
