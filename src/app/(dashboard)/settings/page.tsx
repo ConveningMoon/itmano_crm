@@ -18,6 +18,7 @@ import { getTenantAccessFor } from '@/lib/subscriptions/access-server'
 import { resolveSenderIdentity, usesSharedDomain } from '@/lib/services/sender-identity'
 import { domainOf } from '@/lib/email/sender-address'
 import { redactPeerAgents } from '@/lib/settings/agents-view'
+import { getTelegramStatusFor } from '@/lib/data/telegram'
 import { SettingsClient } from './settings-client'
 import { freshOnNavigation } from '@/components/layout/fresh-page'
 import { PageHeader } from '@/components/ui/page-header'
@@ -62,7 +63,7 @@ async function SettingsContent() {
   // Una sola ola. La lista de owners va aquí y no en un await suelto más abajo,
   // que era una ola entera más por su cuenta. El scoring (sólo super_admin) va
   // aparte, en su propio <Suspense>: no retrasa el resto de Configuración.
-  const [tenantRow, { data: rawAgents }, businessProfile, { data: ownerProfiles }, accessCountRes, aiUsageRaw, aiLimit, subscription, aiByAgentRaw, leadTags, leadTagCounts, tenantAccess] = await Promise.all([
+  const [tenantRow, { data: rawAgents }, businessProfile, { data: ownerProfiles }, accessCountRes, aiUsageRaw, aiLimit, subscription, aiByAgentRaw, leadTags, leadTagCounts, tenantAccess, telegramStatus] = await Promise.all([
     // Misma fila (y mismo round-trip) que el shell: ver getTenantRow.
     getTenantRow(tenantId),
     supabase.from('agents').select('*').eq('tenant_id', tenantId).eq('active', true).order('name'),
@@ -79,6 +80,8 @@ async function SettingsContent() {
     canManageTags ? listLeadTags(tenantId)    : Promise.resolve([]),
     canManageTags ? countLeadsByTag(tenantId) : Promise.resolve({}),
     getTenantAccessFor(tenantId),
+    // Telegram es del usuario, no del tenant: una fila de su perfil (fase 7).
+    getTelegramStatusFor(ctx.user_id, ctx.role),
   ])
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- cliente sin tipar; columns() ya validó la lista contra el esquema
@@ -184,6 +187,7 @@ async function SettingsContent() {
         billingOptions={billingOptions}
         leadTags={leadTags}
         leadTagCounts={leadTagCounts}
+        telegramStatus={telegramStatus}
     />
   )
 }

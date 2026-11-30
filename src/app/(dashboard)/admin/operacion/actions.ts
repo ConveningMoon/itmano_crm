@@ -4,6 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
+import { setTelegramWebhook } from '@/lib/services/telegram'
+import { webhookRegistration } from '@/lib/telegram/webhook-guard'
 
 // Edición de provider_settings (migración platform_ops): lo que ITMANO contrata
 // y el sistema no puede leer de cada proveedor. Sólo super_admin.
@@ -85,6 +87,22 @@ export async function updateProviderSetting(
     updated_by:          ctx.user_id,
   }).eq('key', d.key)
   if (error) return { ok: false, error: error.message }
+
+  revalidatePath('/admin/operacion')
+  return { ok: true }
+}
+
+// Registra el webhook del bot de Telegram. Sólo super_admin y sólo desde el
+// despliegue de producción (ver webhook-guard.ts).
+export async function registerTelegramWebhook(): Promise<{ ok: true } | { ok: false; error: string }> {
+  const ctx = await getCurrentTenantContext()
+  if (ctx.role !== 'super_admin') return { ok: false, error: 'Solo un administrador de ITMANO puede registrar el webhook.' }
+
+  const guard = webhookRegistration(process.env)
+  if (!guard.allowed) return { ok: false, error: guard.reason }
+
+  const res = await setTelegramWebhook(guard.url, process.env.TELEGRAM_WEBHOOK_SECRET!.trim())
+  if (!res.ok) return { ok: false, error: res.error }
 
   revalidatePath('/admin/operacion')
   return { ok: true }

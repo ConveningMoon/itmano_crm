@@ -2,6 +2,9 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { sendTelegramMessage } from '@/lib/services/telegram'
+import { clearTelegramChat, type AdminDb } from '@/lib/services/telegram-link'
+import { selectTelegramRecipients, type RecipientProfile } from '@/lib/notifications/telegram-recipients'
+import { columns } from '@/lib/supabase/columns'
 
 const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://app.itmano.com'
 
@@ -60,51 +63,93 @@ function buildMessage(
 }
 
 // ── Recipient resolution ──────────────────────────────────────────────────────
-// Returns unique, non-null chat_ids to send to.
-// Lead-linked notifications: agent's chat_id (if set) + owner's chat_id.
-// Admin notifications (agent_id null): owner's chat_id only.
-// Deduped so the owner isn't messaged twice if agent IS the owner.
+// Lee el perfil del agente asignado, todos los owners del tenant y los
+// `agents.id` de esos owners, y delega la decisión (grupos silenciados, alcance,
+// dedupe) en `selectTelegramRecipients`.
+
+const PROFILE_COLUMNS = columns('user_profiles', ['id', 'telegram_chat_id', 'telegram_muted', 'telegram_scope'])
+
+type ProfileRow = {
+  id: string
+  telegram_chat_id: string | null
+  telegram_muted: string[] | null
+  telegram_scope: string | null
+}
+
+function toRecipient(row: ProfileRow, ownAgentId: string | null): RecipientProfile {
+  return {
+    userId:     row.id,
+    chatId:     row.telegram_chat_id,
+    muted:      row.telegram_muted ?? [],
+    scope:      row.telegram_scope === 'mine' ? 'mine' : 'team',
+    ownAgentId,
+  }
+}
+
+// Un fallo de lectura se registra pero no cambia el reparto: ese destinatario
+// queda fuera y, si no queda ninguno, la notificación se marca como hoy.
+type RecipientQuery = 'agent' | 'agent_profile' | 'owners' | 'owner_agents'
+
+function logReadFailure(query: RecipientQuery, error: { message: string } | null): void {
+  if (!error) return
+  console.error(JSON.stringify({
+    service: 'notifications-dispatch', path: 'recipients_read_failed', query, error: error.message,
+  }))
+}
 
 async function resolveChatIds(
-  db: ReturnType<typeof createAdminClient>,
+  db: AdminDb,
   tenantId: string,
   agentId: string | null,
+  type: string,
 ): Promise<string[]> {
-  const chatIds: string[] = []
+  const [agentUser, owners] = await Promise.all([
+    resolveAgentUser(db, agentId),
+    resolveOwners(db, tenantId),
+  ])
+  return selectTelegramRecipients({ type, agentId, agentUser, owners })
+}
 
-  // 1. Agent's chat_id (only when notification is lead-linked)
-  if (agentId) {
-    const { data: agentRow } = await db
-      .from('agents')
-      .select('user_id')
-      .eq('id', agentId)
-      .maybeSingle()
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const userId = (agentRow as any)?.user_id as string | null | undefined
-    if (userId) {
-      const { data: agentProfile } = await db
-        .from('user_profiles')
-        .select('telegram_chat_id')
-        .eq('id', userId)
-        .maybeSingle()
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const agentChatId = ((agentProfile as any)?.telegram_chat_id as string | null)?.trim() || null
-      if (agentChatId) chatIds.push(agentChatId)
-    }
-  }
-
-  // 2. Owner's chat_id (always; deduped against agent's if they're the same person)
-  const { data: ownerProfile } = await db
+async function resolveAgentUser(db: AdminDb, agentId: string | null): Promise<RecipientProfile | null> {
+  if (!agentId) return null
+  const { data: agentRow, error: agentError } = await db
+    .from('agents')
+    .select(columns('agents', ['user_id']))
+    .eq('id', agentId)
+    .maybeSingle()
+  logReadFailure('agent', agentError)
+  const userId = (agentRow as { user_id: string | null } | null)?.user_id
+  if (!userId) return null
+  const { data: profile, error: profileError } = await db
     .from('user_profiles')
-    .select('telegram_chat_id')
+    .select(PROFILE_COLUMNS)
+    .eq('id', userId)
+    .maybeSingle()
+  logReadFailure('agent_profile', profileError)
+  return profile ? toRecipient(profile as unknown as ProfileRow, agentId) : null
+}
+
+async function resolveOwners(db: AdminDb, tenantId: string): Promise<RecipientProfile[]> {
+  const { data: ownerRows, error: ownersError } = await db
+    .from('user_profiles')
+    .select(PROFILE_COLUMNS)
     .eq('tenant_id', tenantId)
     .eq('role', 'agent_owner')
-    .maybeSingle()
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ownerChatId = ((ownerProfile as any)?.telegram_chat_id as string | null)?.trim() || null
-  if (ownerChatId && !chatIds.includes(ownerChatId)) chatIds.push(ownerChatId)
+  logReadFailure('owners', ownersError)
+  const owners = (ownerRows ?? []) as unknown as ProfileRow[]
+  if (owners.length === 0) return []
 
-  return chatIds
+  const { data: agentRows, error: ownerAgentsError } = await db
+    .from('agents')
+    .select(columns('agents', ['id', 'user_id']))
+    .eq('tenant_id', tenantId)
+    .in('user_id', owners.map(o => o.id))
+  logReadFailure('owner_agents', ownerAgentsError)
+  const agentByUser = new Map<string, string>()
+  for (const a of (agentRows ?? []) as unknown as { id: string; user_id: string | null }[]) {
+    if (a.user_id) agentByUser.set(a.user_id, a.id)
+  }
+  return owners.map(o => toRecipient(o, agentByUser.get(o.id) ?? null))
 }
 
 // ── Handler ───────────────────────────────────────────────────────────────────
@@ -142,7 +187,7 @@ export async function POST(request: NextRequest) {
   // Fetch notification — only process undelivered rows (idempotent); include agent_id
   const { data: notif } = await db
     .from('notifications')
-    .select('id, type, lead_id, agent_id, message, tenant_id, telegram_sent')
+    .select(columns('notifications', ['id', 'type', 'lead_id', 'agent_id', 'message', 'tenant_id', 'telegram_sent']))
     .eq('id', notificationId)
     .eq('telegram_sent', false)
     .maybeSingle()
@@ -152,23 +197,27 @@ export async function POST(request: NextRequest) {
     return new Response(null, { status: 200 })
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const n = notif as any
+  const n = notif as unknown as {
+    id: string; type: string; lead_id: string | null; agent_id: string | null
+    message: string | null; tenant_id: string
+  }
 
   // Fetch lead + resolve chat_ids in parallel
   const [leadResult, chatIds] = await Promise.all([
     n.lead_id
       ? db
           .from('leads')
-          .select('first_name, last_name, current_score, acquisition_channel_id')
+          .select(columns('leads', ['first_name', 'last_name', 'current_score', 'acquisition_channel_id']))
           .eq('id', n.lead_id)
           .maybeSingle()
       : Promise.resolve({ data: null }),
-    resolveChatIds(db, n.tenant_id, n.agent_id ?? null),
+    resolveChatIds(db, n.tenant_id, n.agent_id ?? null, n.type),
   ])
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const lead = (leadResult as any).data
+  const lead = (leadResult as { data: unknown }).data as {
+    first_name: string | null; last_name: string | null
+    current_score: number | null; acquisition_channel_id: string | null
+  } | null
 
   // No chat_ids — mark sent=true to prevent infinite pending state
   if (chatIds.length === 0) {
@@ -206,8 +255,8 @@ export async function POST(request: NextRequest) {
     {
       score:       lead?.current_score,
       channelName,
-      question:    n.message,
-      message:     n.message,
+      question:    n.message ?? undefined,
+      message:     n.message ?? undefined,
     }
   )
 
@@ -234,6 +283,8 @@ export async function POST(request: NextRequest) {
         chat_id_suffix:  chatId.slice(-4),
         error:           result.error,
       }))
+      // El usuario bloqueó al bot o borró el chat: se desconecta ese chat.
+      if (result.blocked) await clearTelegramChat(db, chatId)
     }
   }
 

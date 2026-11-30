@@ -5,7 +5,7 @@ import type { TenantRole } from '@/lib/auth/tenant-context'
 // renderiza lo resuelve. Así la lógica de permisos se prueba sin DOM.
 
 export type SettingsTab =
-  | 'perfil' | 'agentes' | 'negocio' | 'etiquetas' | 'email' | 'scoring' | 'ia' | 'cuenta'
+  | 'perfil' | 'agentes' | 'negocio' | 'etiquetas' | 'email' | 'telegram' | 'scoring' | 'ia' | 'cuenta'
 
 export interface SettingsNavItem {
   value: SettingsTab
@@ -50,7 +50,9 @@ const NAV: ReadonlyArray<{
   {
     group: 'Comunicación',
     items: [
-      { value: 'email', label: 'Email', icon: 'Mail', roles: ALL },
+      { value: 'email',    label: 'Email',    icon: 'Mail', roles: ALL },
+      // Conexión personal de cada usuario: todos los roles la tienen.
+      { value: 'telegram', label: 'Telegram', icon: 'Send', roles: ALL },
     ],
   },
   {

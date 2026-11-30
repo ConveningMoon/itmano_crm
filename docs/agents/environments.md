@@ -91,8 +91,26 @@ Cambiar Supabase a sandbox no neutraliza automáticamente otras credenciales:
 
 - Anthropic y WaveSpeed pueden facturar consumo real.
 - Resend puede enviar correo real, salvo lo que detiene el guard de abajo.
-- Telegram puede publicar en chats reales.
+- Telegram puede publicar en chats reales. Local y sandbox deben usar el bot
+  de pruebas (BotFather); el bot real sólo vive en producción.
 - Paddle puede operar contra su entorno configurado.
+
+### Variables y secretos de Telegram
+
+- `TELEGRAM_BOT_TOKEN`: bot de pruebas en `.env.local` e `itmano-crm-sandbox`;
+  bot real sólo en `itmano-crm` Production. Las previews de `itmano-crm` heredan
+  el token real: no registres el webhook ahí (lo impide
+  `src/lib/telegram/webhook-guard.ts`).
+- `TELEGRAM_WEBHOOK_SECRET`: distinto por entorno (`openssl rand -hex 32`), en
+  Production y Preview de cada proyecto. Sin él el webhook responde 503.
+- `NOTIFICATIONS_WEBHOOK_SECRET`: secreto del dispatch; debe coincidir con el
+  secreto de Vault `notifications_webhook_secret` de la base del mismo entorno.
+- Vault de cada base: `notifications_webhook_secret` y, opcional,
+  `notifications_dispatch_url`. Sin la URL el trigger usa la de producción
+  (así sigue producción); sandbox la define con
+  `https://itmano-crm-sandbox.vercel.app/api/notifications/dispatch`.
+- Tras cada despliegue nuevo de un entorno, "Registrar webhook" en
+  `/admin/operacion` (sólo desde su despliegue de producción).
 
 ### Variables de IA
 

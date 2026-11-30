@@ -312,6 +312,63 @@ No es una campaña automática: nada lo dispara salvo una persona que confirma.
 Fuente inicial: `src/lib/broadcasts/*`, `src/lib/services/broadcast-*.ts`,
 `src/lib/data/email-broadcasts.ts` y `src/app/(dashboard)/emails/broadcast-actions.ts`.
 
+## Avisos por Telegram
+
+Cada usuario con login (owner, agente, super_admin) conecta su Telegram desde
+Configuración → Telegram; el super_admin también desde `/admin/operacion`.
+`provisionOwner` ya no pide chat ID. Los agentes sin login no reciben Telegram:
+sus avisos van al owner.
+
+El super_admin conectado recibe las alertas de plataforma
+(`platform-alerts.ts`, crons de operación y crédito de IA), las solicitudes de
+`platform-requests.ts` y su propio aviso de prueba; no recibe los avisos de los
+tenants (leads, respuestas, eventos, equipo, cuenta), que sólo van al agente
+asignado y a los `agent_owner` de cada tenant. Silenciar grupos o el alcance no
+afecta a las alertas de plataforma.
+
+- **Conexión:** `createTelegramLink()` (`settings/telegram-actions.ts`) crea un
+  token de 32 bytes (base64url, 43 caracteres), de un solo uso y 10 minutos;
+  sólo se guarda su sha256 en `telegram_link_tokens`. Devuelve
+  `https://t.me/<bot>?start=<token>` (el username sale de `getMe`). Un enlace
+  nuevo invalida los anteriores. La UI hace polling a `getTelegramStatus()`.
+- **Webhook** `POST /api/webhooks/telegram`: exige
+  `X-Telegram-Bot-Api-Secret-Token` = `TELEGRAM_WEBHOOK_SECRET` (503 sin
+  variable, 401 si no coincide; el resto responde 200 para que Telegram no
+  reintente). Sólo chats privados, rate limit por chat (`public_rate_limit`,
+  20/min) y respuesta en el mismo HTTP. `/start <token>` consume el token con un
+  `update ... returning` atómico y guarda `telegram_chat_id` y
+  `telegram_linked_at`; `/stop` y `my_chat_member` con `kicked` limpian ese
+  chat en todos los perfiles. El `user_id` sale del token, nunca del mensaje.
+- **Grupos** (`src/lib/notifications/telegram-groups.ts`): `hot`, `replies`,
+  `contacts`, `events`, `team` y `account`. El usuario silencia grupos
+  (`user_profiles.telegram_muted`, lista negativa: un grupo nuevo llega
+  activado). `account` (`subscription_request`: pruebas, bajadas de plan,
+  topes) es fijo: no se silencia ni respeta el alcance. Un tipo desconocido cae
+  en `team`; un test compara los tipos con `notifications_type_check`.
+- **Alcance de owners** (`telegram_scope`): `team` (todo) o `mine` (avisos sin
+  agente o de su propio agente). Sólo se aplica a `agent_owner`.
+- **Destinatarios** (`telegram-recipients.ts`, usado por `api/notifications/dispatch`):
+  el usuario dueño del `agent_id` (si tiene login) y todos los `agent_owner` del
+  tenant; se descarta a quien no tiene chat ID o silenció el grupo y se
+  deduplica por chat ID.
+- **Autodesconexión:** sólo si Telegram responde 403 `bot was blocked by the
+  user` o `user is deactivated` se limpia ese chat ID en todos los perfiles.
+  Nunca por `chat not found` u otro error: con el token equivocado fallarían
+  todos y se borrarían todos.
+- **Webhook por entorno:** el bot real sólo vive en producción; local y sandbox
+  usan el bot de pruebas. La tarjeta "Bot de Telegram" de `/admin/operacion`
+  muestra el estado (`getWebhookInfo`) y registra el webhook con
+  `setWebhook` (`secret_token`, `allowed_updates` `message` y `my_chat_member`)
+  en `https://${VERCEL_PROJECT_PRODUCTION_URL}/api/webhooks/telegram`. La guarda
+  (`src/lib/telegram/webhook-guard.ts`) sólo permite registrar con
+  `VERCEL_ENV === 'production'`: las previews de `itmano-crm` tienen el token
+  del bot real y `setWebhook` reemplaza el anterior.
+- **Reparto:** el trigger `notify_telegram_on_insert` llama al dispatch en la
+  URL de Vault `notifications_dispatch_url` (si no existe, la de producción).
+  Sin resumen diario ni reintentos de envíos fallidos.
+- **Tests:** `fetch` de Telegram siempre mockeado; ningún módulo salvo
+  `src/lib/services/telegram.ts` llama a `api.telegram.org`.
+
 ## Archivos iniciales por área
 
 | Área | Fuente inicial |

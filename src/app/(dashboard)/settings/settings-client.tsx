@@ -21,6 +21,8 @@ import { EmailSettingsSection } from './email-settings-section'
 import { AgencyDescriptionCard } from './agency-description-card'
 import { SubscriptionCard, type BillingOptions } from './subscription-card'
 import { AccountSection } from './account-section'
+import { TelegramSection } from './telegram-section'
+import type { TelegramStatus } from '@/lib/data/telegram'
 import { SettingsSectionHead } from '@/components/ui/settings-row'
 
 // ─── Main settings client ─────────────────────────────────────────────────────
@@ -57,13 +59,15 @@ interface Props {
   // Catálogo de etiquetas del tenant + cuántos leads usa cada una (116).
   leadTags: LeadTag[]
   leadTagCounts: Record<string, number>
+  // Conexión de Telegram del propio usuario (fase 7).
+  telegramStatus: TelegramStatus
 }
 
 export function SettingsClient({
   tenant, agents, agentAccess, accessCount, businessProfile, scoringPanel, planUsage,
   canManageAgents, multiAgent, canLinkSelf, myAgentId, senderDomain, ownerAgentId, canDeleteAgents, userEmail, userRole,
   aiUsage, aiShowCosts, aiLimit, aiLimitSubtitle, aiByAgent, subscription, billingOptions,
-  leadTags, leadTagCounts,
+  leadTags, leadTagCounts, telegramStatus,
 }: Props) {
   const searchParams = useSearchParams()
   // La lista depende del rol, así que un `?tab=scoring` de un enlace viejo (o
@@ -91,7 +95,7 @@ export function SettingsClient({
     }
   }, [tab])
 
-  const content: Record<SettingsTab, React.ReactNode> = {
+  const content: Record<Exclude<SettingsTab, 'telegram'>, React.ReactNode> = {
       perfil: <TenantSection tenant={tenant} canManage={canManageAgents} />,
       agentes: (
         <AgentsSection
@@ -155,7 +159,16 @@ export function SettingsClient({
   return (
     <div className="settings-layout">
       <SettingsNav groups={groups} active={tab} onSelect={selectTab} />
-      <div style={{ minWidth: 0 }}>{content[tab]}</div>
+      <div style={{ minWidth: 0 }}>
+        {tab !== 'telegram' && content[tab]}
+        {/* Telegram queda montado aunque se cambie de sección: su estado (un
+            enlace pendiente, la conexión recién confirmada) vive en el cliente
+            y se perdería al desmontar, porque initialStatus es el del servidor. */}
+        <div hidden={tab !== 'telegram'}>
+          <SettingsSectionHead title="Telegram" description="Recibe los avisos del CRM en tu Telegram." />
+          <TelegramSection initialStatus={telegramStatus} />
+        </div>
+      </div>
     </div>
   )
 }

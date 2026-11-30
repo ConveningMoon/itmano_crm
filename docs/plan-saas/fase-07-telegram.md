@@ -29,20 +29,38 @@ no recibe mensajes.
 
 ## Tareas
 
-- [ ] Migración: `telegram_link_tokens` con RLS (cada usuario sólo los suyos),
+Diseño: `docs/superpowers/specs/2026-11-29-fase-07-telegram-design.md`.
+
+- [x] Migración: `telegram_link_tokens` con RLS (cada usuario sólo los suyos),
       grants y test.
-- [ ] Ruta del webhook con verificación de secreto, rate limit
+- [x] Ruta del webhook con verificación de secreto, rate limit
       (`public_rate_limit`) y respuestas idempotentes.
-- [ ] Script o acción `super_admin` para `setWebhook` en cada entorno (sandbox
-      con su propio bot de pruebas: nunca el bot real desde local).
-- [ ] UI en Configuración para todos los roles: estado, conectar, probar
+- [x] Acción `super_admin` para `setWebhook` en cada entorno (sandbox con su
+      propio bot de pruebas; sólo desde producción de cada proyecto).
+- [x] UI en Configuración para todos los roles: estado, conectar, probar
       ("Enviar aviso de prueba") y desconectar. Botones con estado pendiente.
-- [ ] Preferencias por usuario: qué avisos recibe (lead caliente, respuesta,
-      open house, resumen diario). Reusar lo que ya decide
-      `api/notifications/dispatch`.
-- [ ] Quitar el campo de chat ID de `provisionOwner` (o dejarlo opcional) y
-      documentarlo en `docs/agents/domains.md`.
-- [ ] Nueva variable `TELEGRAM_WEBHOOK_SECRET` en `.env.example` y en Vercel.
+- [x] Preferencias por usuario: grupos de aviso y alcance del owner. El resumen
+      diario se descartó por decisión de Dylan (2026-11-29).
+- [x] Quitar el campo de chat ID de `provisionOwner` y documentarlo en
+      `docs/agents/domains.md`.
+- [x] Nueva variable `TELEGRAM_WEBHOOK_SECRET` en `.env.example` (falta en
+      Vercel: paso 2 de Dylan).
+
+Decisiones de Dylan (2026-11-29): dos bots (real sólo en producción); los
+agentes sin login no reciben Telegram; sin resumen diario; el super_admin
+conecta el suyo desde Configuración.
+
+## Pasos de Dylan
+
+1. Crear el bot de pruebas en BotFather y poner su token como
+   `TELEGRAM_BOT_TOKEN` en `.env.local` y en `itmano-crm-sandbox`, reemplazando
+   el actual.
+2. Generar `TELEGRAM_WEBHOOK_SECRET` (`openssl rand -hex 32`, distinto por
+   entorno) en `itmano-crm` e `itmano-crm-sandbox` (Production y Preview).
+3. Tras el merge y el despliegue: "Registrar webhook" en `/admin/operacion` del
+   despliegue de producción de cada entorno.
+4. Prueba real de punta a punta (con su OK): conectar su Telegram, enviar el
+   aviso de prueba y provocar un lead caliente en sandbox.
 
 ## Criterio de terminado
 

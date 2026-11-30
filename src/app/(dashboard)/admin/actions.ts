@@ -643,13 +643,12 @@ export async function deleteTenant(
 // ─── Provision owner ──────────────────────────────────────────────────────────
 
 const ProvisionOwnerSchema = z.object({
-  tenantId:       z.string().trim().min(1),
-  email:          z.string().trim().email('Email inválido'),
-  telegramChatId: z.string().trim().max(50).optional(),
+  tenantId: z.string().trim().min(1),
+  email:    z.string().trim().email('Email inválido'),
 })
 
 export async function provisionOwner(
-  input: { tenantId: string; email: string; telegramChatId?: string },
+  input: { tenantId: string; email: string },
 ): Promise<{ ok: true; email: string; created: boolean } | { ok: false; error: string }> {
   const ctx = await getCurrentTenantContext()
   if (ctx.role !== 'super_admin') {
@@ -661,9 +660,8 @@ export async function provisionOwner(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Datos inválidos' }
   }
 
-  const email          = normalizeEmail(parsed.data.email)
-  const telegramChatId = parsed.data.telegramChatId?.trim() || null
-  const supabase       = createAdminClient()
+  const email    = normalizeEmail(parsed.data.email)
+  const supabase = createAdminClient()
 
   // Tenant must exist.
   const { data: tenant } = await supabase
@@ -721,10 +719,9 @@ export async function provisionOwner(
   // RLS on user_profiles is SELECT-only; the admin client (service_role) is the
   // correct path for this insert.
   const { error: insertErr } = await supabase.from('user_profiles').insert({
-    id:               userId,
-    tenant_id:        parsed.data.tenantId,
-    role:             'agent_owner',
-    telegram_chat_id: telegramChatId,
+    id:        userId,
+    tenant_id: parsed.data.tenantId,
+    role:      'agent_owner',
   })
   if (insertErr) return { ok: false, error: insertErr.message }
 
