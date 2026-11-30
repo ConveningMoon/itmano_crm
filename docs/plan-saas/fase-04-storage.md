@@ -21,6 +21,19 @@ tamaño de A&J hoy, o ~900 después de esta fase. La base (8 GB contra 21 MB)
 no es problema. Lo que hay que vigilar es el **egress**: medirlo en el panel
 de Supabase antes y después de esta fase y añadirlo a `provider_settings`.
 
+## Decisiones (Dylan, 2026-11-30)
+
+- Huérfanos: detección diaria y botón manual "Borrar huérfanos" en
+  `/admin/operacion`; nada se borra solo.
+- Fotos nuevas: 1920 px, calidad 78 (newsletters e imágenes de páginas
+  alojadas también pasan a WebP; el logo no, porque va en correos).
+- Fotos existentes: no se recomprimen.
+- Tope de fotos por propiedad: Growth 25, Partner 40; Esencial y prueba 25;
+  cortesía sin tope. Lo que ya lo supere se conserva.
+- Egress: ruta propia `/api/img/<bucket>/<ruta>?w=` cacheada en el CDN de
+  Vercel; la usan las páginas propias, los correos de open house y los prompts.
+  Las webs existentes no cambian hasta migrarlas.
+
 ## Tareas
 
 - [ ] **Medir egress** actual en Supabase → Usage y anotarlo en el Registro
