@@ -4,6 +4,7 @@ import { requireTenantContext } from '@/lib/auth/tenant-context'
 import { getProperties } from '@/lib/data/properties'
 import { getTenantEntitlements } from '@/lib/subscriptions/entitlements-server'
 import { overCapNoticeFor } from '@/lib/subscriptions/over-cap'
+import { getPhotoLimit } from '@/lib/subscriptions/photo-limit-server'
 import type { PlanBlock } from './plan-block'
 import { PropertiesClient } from './properties-client'
 import { PropertiesListSkeleton } from './properties-skeleton'
@@ -24,8 +25,9 @@ async function PropertiesContent() {
   const needsTenantPicker = role === 'super_admin' && !tenant_id
 
   // Derechos del plan en el mismo Promise.all (sin salto serial). La UI solo
-  // explica el bloqueo; la Server Action vuelve a validar.
-  const [properties, tenants, entitlements] = await Promise.all([
+  // explica el bloqueo; la Server Action vuelve a validar. El tope de fotos lee
+  // la misma suscripción memoizada que los derechos: no suma round-trip.
+  const [properties, tenants, entitlements, photoLimit] = await Promise.all([
     getProperties(tenant_id),
     needsTenantPicker
       ? createAdminClient()
@@ -38,6 +40,7 @@ async function PropertiesContent() {
           )
       : Promise.resolve<Array<{ id: string; name: string }>>([] ),
     tenant_id ? getTenantEntitlements(tenant_id) : Promise.resolve(null),
+    tenant_id ? getPhotoLimit(tenant_id, role === 'super_admin') : Promise.resolve(null),
   ])
 
   const toBlock = (e: { allowed: boolean; message: string | null; upgradeTo: string | null } | undefined): PlanBlock | null =>
@@ -59,6 +62,7 @@ async function PropertiesContent() {
       viewerRole={role}
       publishBlock={publishBlock}
       aiBlock={aiBlock}
+      photoLimit={photoLimit}
     />
   )
 }

@@ -33,6 +33,8 @@ interface Props {
   publishBlock: PlanBlock | null
   /** Motivo si el plan no incluye Crear con IA (null = permitido). */
   aiBlock: PlanBlock | null
+  /** Tope de fotos de galería por propiedad del plan (null = sin tope). */
+  photoLimit: number | null
 }
 
 function fmtPrice(n: number | null): string {
@@ -46,7 +48,7 @@ const AI_ENABLED = true
 
 type ModalState = { aiInit?: AiInit | null; error?: string | null }
 
-export function PropertiesClient({ properties, tenants, viewerRole, publishBlock, aiBlock }: Props) {
+export function PropertiesClient({ properties, tenants, viewerRole, publishBlock, aiBlock, photoLimit }: Props) {
   const isSuperAdmin = viewerRole === 'super_admin'
 
   const [tab, setTab]     = useState<FilterTab>('all')
@@ -162,6 +164,8 @@ export function PropertiesClient({ properties, tenants, viewerRole, publishBlock
           isSuperAdmin={isSuperAdmin}
           allowDelete={false}
           existingSlugs={existingSlugs}
+          photoLimit={photoLimit}
+          canChangePlan={viewerRole === 'agent_owner'}
           onClose={() => setModal(null)}
         />
       )}

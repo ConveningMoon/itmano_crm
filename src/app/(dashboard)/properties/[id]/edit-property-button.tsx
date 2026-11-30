@@ -9,7 +9,14 @@ import { PropertyFormModal } from '../property-form-modal'
 // Botón "Editar propiedad" del detalle: abre el formulario completo como modal
 // EN esta misma página (antes navegaba a /properties?edit=<id>).
 
-export function EditPropertyButton({ property, allowDelete }: { property: Property; allowDelete: boolean }) {
+export function EditPropertyButton({ property, allowDelete, photoLimit, canChangePlan }: {
+  property: Property
+  allowDelete: boolean
+  /** Tope de fotos de galería del plan (null = sin tope). */
+  photoLimit: number | null
+  /** Sólo el owner ve el enlace para cambiar de plan. */
+  canChangePlan: boolean
+}) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [key, setKey] = useState(0)
@@ -32,6 +39,8 @@ export function EditPropertyButton({ property, allowDelete }: { property: Proper
           isSuperAdmin={false}
           allowDelete={allowDelete}
           existingSlugs={[]}
+          photoLimit={photoLimit}
+          canChangePlan={canChangePlan}
           onClose={() => { setOpen(false); router.refresh() }}
           onDeleted={() => router.push('/properties')}
         />
