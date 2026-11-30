@@ -119,6 +119,8 @@ const nextConfig: NextConfig = {
     "/settings": SHARP_NATIVE,
     "/studio": SHARP_NATIVE,
     "/api/properties/media": SHARP_NATIVE,
+    // Ruta de imágenes (fase 4): redimensiona con sharp en cada variante nueva.
+    "/api/img/[bucket]/[...path]": SHARP_NATIVE,
   },
   experimental: {
     // Sin caché de disco de Turbopack en `next build`. Desde Next 16.3 viene
