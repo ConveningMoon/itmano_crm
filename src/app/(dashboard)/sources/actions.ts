@@ -16,7 +16,6 @@ import { HostedPageConfigSchema, hostedPageImageUrls } from '@/lib/hosted-page'
 import { columns } from '@/lib/supabase/columns'
 import { buildIntegrationPrompt, getFitCatalog } from '@/lib/services/integration-prompt'
 import { getBusinessProfile } from '@/lib/data/business-profile'
-import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
 import { filterUnreferenced } from '@/lib/storage/references'
 
 // ─── Página alojada del canal (constructor — migración 060) ───────────────────
@@ -116,9 +115,11 @@ export async function requestPageBuild(
 // 1920 px como mucho (src/lib/images/convert.ts): estas imágenes sólo se pintan
 // en la página alojada, nunca en correos, así que WebP no limita a nadie.
 //
-// Importar la conversión carga sharp en todo este módulo, y con él en cada ruta
-// que importa alguna acción de aquí (/sources, /sources/[slug], /leads/[id],
-// /properties/[id]): todas declaran SHARP_NATIVE en next.config.ts.
+// La conversión (sharp) se carga con import() dentro de uploadHostedImage: las
+// demás acciones de este módulo, que importan /sources, /sources/[slug],
+// /leads/[id] y /properties/[id], no pagan la carga de sharp. El import
+// dinámico sigue trazado, así que esas rutas mantienen SHARP_NATIVE en
+// next.config.ts.
 
 const HOSTED_IMG_BUCKET = 'tenant-assets'
 const MAX_IMG_BYTES = 4 * 1024 * 1024 // 4 MB
@@ -142,6 +143,7 @@ export async function uploadHostedImage(
   if (!IMG_EXT[file.type]) return { ok: false, error: 'La imagen debe ser PNG, JPG o WebP.' }
   if (file.size > MAX_IMG_BYTES) return { ok: false, error: 'La imagen supera el máximo de 4 MB.' }
 
+  const { convertImageToWebp, webpBlob } = await import('@/lib/images/convert')
   let webp: Buffer
   try {
     webp = await convertImageToWebp(Buffer.from(await file.arrayBuffer()))
