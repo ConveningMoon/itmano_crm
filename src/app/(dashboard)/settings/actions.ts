@@ -18,6 +18,8 @@ import { assertEntitlement } from '@/lib/subscriptions/entitlements-server'
 import { scheduleItemsReconcile } from '@/lib/paddle/manage'
 import { normalizeLocalPart } from '@/lib/email/sender-address'
 import { canRequestPlanChange, REQUEST_BLOCKED_MESSAGE } from '@/lib/subscriptions/request-guard'
+import { columns } from '@/lib/supabase/columns'
+import { isUrlReferencedByEdition } from '@/lib/storage/edition-references'
 
 const LANGUAGE_ENUM = SUPPORTED_LANGUAGE_CODES as [string, ...string[]]
 
@@ -848,6 +850,8 @@ export async function setAgentAsOwner(
 // agente al agente-owner, borra su login y su registro. leads.agent_id es
 // RESTRICT, así que la reasignación DEBE ocurrir antes del delete. Doble
 // verificación en la UI. Gate: owner/super_admin + plan Partner (multiLogin).
+const DELETE_AGENT_COLUMNS = columns('agents', ['id', 'user_id', 'active', 'cover_photo_url'])
+
 export async function deleteAgent(
   agentId: string,
 ): Promise<{ ok: true; reassignedTo: string } | { ok: false; error: string }> {
@@ -871,9 +875,9 @@ export async function deleteAgent(
   }
 
   const { data: agent } = await supabase
-    .from('agents').select('id, user_id, active').eq('id', agentId).eq('tenant_id', tenantId).maybeSingle()
+    .from('agents').select(DELETE_AGENT_COLUMNS).eq('id', agentId).eq('tenant_id', tenantId).maybeSingle()
   if (!agent) return { ok: false, error: 'Agente no encontrado' }
-  const a = agent as { id: string; user_id: string | null; active: boolean }
+  const a = agent as unknown as { id: string; user_id: string | null; active: boolean; cover_photo_url: string | null }
 
   // No eliminar al propietario.
   if (a.user_id) {
@@ -931,6 +935,10 @@ export async function deleteAgent(
   const { error: delAgentErr } = await supabase.from('agents').delete().eq('id', agentId).eq('tenant_id', tenantId)
   if (delAgentErr) return { ok: false, error: delAgentErr.message }
 
+  // Su foto de portada ya no la muestra nadie… salvo una edición que la copió
+  // en su firma. Best-effort: el agente ya está borrado.
+  await removeOldCoverObject(supabase, tenantId, a.cover_photo_url)
+
   revalidatePath('/settings')
   revalidatePath('/leads')
   revalidatePath('/dashboard')
@@ -978,6 +986,29 @@ export async function saveBusinessProfile(
 // círculo. Reusa LOGO_BUCKET y removeOldLogoObject: es el mismo bucket.
 
 const MAX_COVER_BYTES = 4 * 1024 * 1024 // 4 MB
+const COVER_COLUMNS   = columns('agents', ['id', 'cover_photo_url'])
+
+// Borra la portada anterior de un agente (best-effort — nunca falla la action).
+// Una edición de newsletter copia esa URL en `author_avatar_url` al firmar y la
+// sigue mostrando: mientras alguna la use, el archivo se conserva. La guarda va
+// aquí y no en removeOldLogoObject, que también limpia el logo del tenant.
+async function removeOldCoverObject(
+  supabase: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  oldUrl: string | null | undefined,
+): Promise<void> {
+  if (!oldUrl) return
+  try {
+    if (await isUrlReferencedByEdition(supabase, tenantId, 'author_avatar_url', { equals: oldUrl })) return
+    await removeOldLogoObject(supabase, oldUrl)
+  } catch (e) {
+    console.error(JSON.stringify({
+      service: 'agent-cover-cleanup', tenant_id: tenantId,
+      error: e instanceof Error ? e.message : 'unknown',
+    }))
+  }
+}
+
 const COVER_EXT_BY_TYPE: Record<string, string> = {
   'image/png':  'png',
   'image/jpeg': 'jpg',
@@ -1005,7 +1036,7 @@ export async function updateAgentCoverPhoto(
   const supabase = createAdminClient()
   const { data: agent } = await supabase
     .from('agents')
-    .select('id, cover_photo_url')
+    .select(COVER_COLUMNS)
     .eq('id', agentId)
     .eq('tenant_id', tenantId)
     .maybeSingle()
@@ -1041,7 +1072,7 @@ export async function updateAgentCoverPhoto(
     return { ok: false, error: updateErr.message }
   }
 
-  await removeOldLogoObject(supabase, (agent as { cover_photo_url: string | null }).cover_photo_url)
+  await removeOldCoverObject(supabase, tenantId, (agent as unknown as { cover_photo_url: string | null }).cover_photo_url)
 
   revalidatePath('/settings')
   return { ok: true, url: pub.publicUrl, cutout }
@@ -1060,7 +1091,7 @@ export async function removeAgentCoverPhoto(
   const supabase = createAdminClient()
   const { data: agent } = await supabase
     .from('agents')
-    .select('cover_photo_url')
+    .select(COVER_COLUMNS)
     .eq('id', agentId)
     .eq('tenant_id', tenantId)
     .maybeSingle()
@@ -1072,7 +1103,7 @@ export async function removeAgentCoverPhoto(
     .eq('tenant_id', tenantId)
   if (error) return { ok: false, error: error.message }
 
-  await removeOldLogoObject(supabase, (agent as { cover_photo_url: string | null } | null)?.cover_photo_url ?? null)
+  await removeOldCoverObject(supabase, tenantId, (agent as unknown as { cover_photo_url: string | null } | null)?.cover_photo_url)
 
   revalidatePath('/settings')
   return { ok: true }

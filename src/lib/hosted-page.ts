@@ -141,6 +141,30 @@ export function parseHostedPage(raw: unknown): HostedPageConfig | null {
   return parsed.success ? parsed.data : null
 }
 
+/**
+ * Las URLs de imagen que guarda una página alojada: portada del material, fondo,
+ * foto del agente y fotos de testimonios. Lee el JSON tal cual, sin validar con
+ * el schema: una página que hoy no pasara la validación sigue teniendo sus
+ * archivos en Storage, y al borrar el canal hay que encontrarlos igual.
+ */
+export function hostedPageImageUrls(raw: unknown): string[] {
+  if (!raw || typeof raw !== 'object') return []
+  const page = raw as Record<string, unknown>
+  const candidates: unknown[] = [page.cover_image_url, page.background_image_url]
+  const intro = page.agent_intro
+  if (intro && typeof intro === 'object') candidates.push((intro as Record<string, unknown>).photo_url)
+  if (Array.isArray(page.testimonials)) {
+    for (const t of page.testimonials) {
+      if (t && typeof t === 'object') candidates.push((t as Record<string, unknown>).photo_url)
+    }
+  }
+  const urls = candidates
+    .filter((u): u is string => typeof u === 'string')
+    .map(u => u.trim())
+    .filter(Boolean)
+  return [...new Set(urls)]
+}
+
 // ── Copy fijo por idioma (labels de campos personales y defaults) ─────────────
 
 export const HOSTED_UI_COPY: Record<'es' | 'en' | 'pt', {

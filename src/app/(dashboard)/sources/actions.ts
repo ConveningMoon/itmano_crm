@@ -12,7 +12,8 @@ import { requireWriteAccess, requireChannelWriteAccess, assertCanWriteChannel, a
 import { recordAiUsage } from '@/lib/services/ai-usage'
 import { assertAiWithinLimit } from '@/lib/services/ai-limit'
 import { createPlatformRequest } from '@/lib/services/platform-requests'
-import { HostedPageConfigSchema } from '@/lib/hosted-page'
+import { HostedPageConfigSchema, hostedPageImageUrls } from '@/lib/hosted-page'
+import { columns } from '@/lib/supabase/columns'
 import { buildIntegrationPrompt, getFitCatalog } from '@/lib/services/integration-prompt'
 import { getBusinessProfile } from '@/lib/data/business-profile'
 import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
@@ -181,21 +182,38 @@ export async function deleteHostedImages(
   if (denied) return { ok: true } // sin permiso de escritura: no-op silencioso
   if (!ctx.tenant_id) return { ok: true }
 
-  const prefix = `${ctx.tenant_id}/hosted/`
+  await removeHostedImageObjects(createAdminClient(), ctx.tenant_id, urls)
+  return { ok: true }
+}
+
+// Borra del bucket las imágenes alojadas de un tenant. Seguridad: sólo toca
+// rutas dentro de `<tenantId>/hosted/` — una URL de otra carpeta (la portada de
+// un agente, otro tenant, una URL externa) se ignora. Best-effort: un fallo se
+// registra y nunca se propaga a la action que lo llama.
+async function removeHostedImageObjects(
+  supabase: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  urls: string[],
+): Promise<void> {
+  const prefix = `${tenantId}/hosted/`
   const paths: string[] = []
   for (const url of urls) {
     const p = hostedPathFromPublicUrl(url)
-    // Seguridad: solo dentro de la carpeta hosted del propio tenant.
-    if (p && p.startsWith(prefix)) paths.push(p)
+    if (p && p.startsWith(prefix) && !paths.includes(p)) paths.push(p)
   }
-  if (paths.length === 0) return { ok: true }
+  if (paths.length === 0) return
 
-  const supabase = createAdminClient()
-  const { error } = await supabase.storage.from(HOSTED_IMG_BUCKET).remove(paths)
-  if (error) {
-    console.error(JSON.stringify({ service: 'delete-hosted-images', tenant_id: ctx.tenant_id, error: error.message }))
+  try {
+    const { error } = await supabase.storage.from(HOSTED_IMG_BUCKET).remove(paths)
+    if (error) {
+      console.error(JSON.stringify({ service: 'delete-hosted-images', tenant_id: tenantId, error: error.message }))
+    }
+  } catch (e) {
+    console.error(JSON.stringify({
+      service: 'delete-hosted-images', tenant_id: tenantId,
+      error: e instanceof Error ? e.message : 'unknown',
+    }))
   }
-  return { ok: true }
 }
 
 // ─── Textos de la página con IA ───────────────────────────────────────────────
@@ -794,6 +812,10 @@ export async function archiveChannel(
 
 // ─── Permanently delete an archived channel (orphans its leads) ──────────────
 
+// hosted_page se lee antes de borrar: sus imágenes viven en Storage y la fila es
+// lo único que dice cuáles son.
+const DELETE_CHANNEL_COLUMNS = columns('acquisition_channels', ['id', 'name', 'channel_type', 'tenant_id', 'archived_at', 'hosted_page'])
+
 export async function deleteChannelPermanently(
   channelId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -808,7 +830,7 @@ export async function deleteChannelPermanently(
   // deleting, since the notification must be self-contained.
   let chQ = supabase
     .from('acquisition_channels')
-    .select('id, name, channel_type, tenant_id, archived_at')
+    .select(DELETE_CHANNEL_COLUMNS)
     .eq('id', channelId)
   if (ctx.tenant_id) chQ = chQ.eq('tenant_id', ctx.tenant_id)
   const { data: ch } = await chQ.maybeSingle()
@@ -844,8 +866,12 @@ export async function deleteChannelPermanently(
   }
 
   // e) Delete the channel row.
-  const { error: delErr } = await supabase.from('acquisition_channels').delete().eq('id', channelId)
+  const { error: delErr } = await supabase.from('acquisition_channels').delete().eq('id', channelId).eq('tenant_id', c.tenant_id)
   if (delErr) return { ok: false, error: delErr.message }
+
+  // f) Las imágenes de su página alojada. Con el tenant del CANAL, no el del
+  //    contexto: un super_admin sin tenant seleccionado también borra fuentes.
+  await removeHostedImageObjects(supabase, c.tenant_id, hostedPageImageUrls(c.hosted_page))
 
   revalidatePath('/sources')
   revalidatePath('/emails')

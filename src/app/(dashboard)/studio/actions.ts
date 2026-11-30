@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { parseStudioForm, requireTemplate, validateTemplateChoice, referenceCount, usesAi, MAX_REFERENCES } from '@/lib/studio/recipes'
 import { generateStudioImage, recomposeStudioImage, renderTemplatePiece } from '@/lib/studio/generate'
 import { getStudioImage, STUDIO_BUCKET } from '@/lib/data/studio'
+import { isUrlReferencedByEdition } from '@/lib/storage/edition-references'
 import { listTemplates } from '@/lib/data/studio-templates'
 import type { ActionResult, StudioImage } from '@/lib/studio/types'
 
@@ -138,15 +139,46 @@ export async function deleteStudioImage(id: string): Promise<ActionResult<{ id: 
   }
 
   const db = createAdminClient()
-  const paths = [...image.reference_paths, image.background_path, image.rendered_path]
-    .filter((p): p is string => !!p)
-  if (paths.length) await db.storage.from(STUDIO_BUCKET).remove(paths)
-
-  const { error } = await db.from('studio_images').delete().eq('id', id)
+  const { error } = await db.from('studio_images').delete().eq('id', id).eq('tenant_id', image.tenant_id)
   if (error) return { ok: false, error: `No se pudo borrar: ${error.message}` }
+
+  await removeStudioImageObjects(db, image)
 
   revalidatePath('/studio')
   return { ok: true, data: { id } }
+}
+
+/**
+ * Los archivos de una imagen ya borrada de la biblioteca. Best-effort: la fila
+ * ya no existe y un fallo de Storage no puede convertirse en un error en
+ * pantalla; lo que quede lo recoge el reporte de huérfanos.
+ *
+ * La imagen final se conserva si una edición la eligió de portada: la edición
+ * guardó su URL y la sigue mostrando —publicada incluso—. Se casa por la ruta
+ * dentro del bucket y no por la URL completa, que depende del dominio del
+ * proyecto en el momento de elegirla.
+ */
+async function removeStudioImageObjects(
+  db: ReturnType<typeof createAdminClient>,
+  image: StudioImage,
+): Promise<void> {
+  try {
+    const keepRendered = !!image.rendered_path && await isUrlReferencedByEdition(
+      db, image.tenant_id, 'cover_image_url', { endsWith: `/${STUDIO_BUCKET}/${image.rendered_path}` },
+    )
+    const paths = [...image.reference_paths, image.background_path, keepRendered ? null : image.rendered_path]
+      .filter((p): p is string => !!p)
+    if (!paths.length) return
+    const { error } = await db.storage.from(STUDIO_BUCKET).remove(paths)
+    if (error) {
+      console.error(JSON.stringify({ service: 'studio-image-cleanup', tenant_id: image.tenant_id, error: error.message }))
+    }
+  } catch (e) {
+    console.error(JSON.stringify({
+      service: 'studio-image-cleanup', tenant_id: image.tenant_id,
+      error: e instanceof Error ? e.message : 'unknown',
+    }))
+  }
 }
 
 /**
