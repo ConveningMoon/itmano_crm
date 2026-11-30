@@ -109,8 +109,12 @@ Cambiar Supabase a sandbox no neutraliza automáticamente otras credenciales:
   `notifications_dispatch_url`. Sin la URL el trigger usa la de producción
   (así sigue producción); sandbox la define con
   `https://itmano-crm-sandbox.vercel.app/api/notifications/dispatch`.
-- Tras cada despliegue nuevo de un entorno, "Registrar webhook" en
-  `/admin/operacion` (sólo desde su despliegue de producción).
+- "Registrar webhook" en `/admin/operacion` (sólo desde el despliegue de
+  producción de cada proyecto) le dice a Telegram dónde entregar lo que los
+  usuarios escriben al bot (`/start <token>`, `/stop`, bloqueos). Telegram lo
+  recuerda: sólo hay que repetirlo si cambia el dominio o
+  `TELEGRAM_WEBHOOK_SECRET`, o si la tarjeta muestra que no coincide o un error.
+  Los avisos salientes no dependen de él.
 - `NEXT_PUBLIC_APP_URL=https://app.itmano.com` en `itmano-crm` Production: el
   webhook se registra en ese dominio. Sin ella se usaría
   `VERCEL_PROJECT_PRODUCTION_URL`, que es el dominio propio más corto del
@@ -123,12 +127,19 @@ Cambiar Supabase a sandbox no neutraliza automáticamente otras credenciales:
   incluir `https://itmano-crm-sandbox.vercel.app/**`, `http://localhost:3000/**`
   y `https://*-james-dylans-projects.vercel.app/**`. Si la URL que pide el login
   no está, Supabase usa la Site URL (`localhost:3000`).
-- Sandbox envía el Magic Link con el SMTP de Supabase, no con el Send Email
-  Hook. `/auth/callback` sólo acepta `token_hash`, así que la plantilla
-  "Magic Link" de sandbox debe enlazar a
-  `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email` en vez de
-  `{{ .ConfirmationURL }}`; con esta última el callback recibe un `code` y
-  responde `auth_callback_failed`.
+- Sandbox envía el Magic Link con el Send Email Hook
+  (`https://itmano-crm-sandbox.vercel.app/api/auth/send-email`), igual que el
+  código espera: `/auth/callback` sólo acepta `token_hash`. Con el correo por
+  defecto de Supabase el enlace llega con un `code` y el callback responde
+  `auth_callback_failed`; Supabase no deja editar esa plantilla sin SMTP propio.
+- El hook de sandbox necesita en `itmano-crm-sandbox` Production
+  `SEND_EMAIL_HOOK_SECRET`, `RESEND_API_KEY_ITMANO` (llave propia de sandbox) y
+  `EMAIL_TEST_ALLOWLIST`; el guard simula los envíos a cualquier otro
+  destinatario. Si el hook falla, nadie entra a sandbox ni a local: desactívalo
+  en Authentication → Hooks mientras se corrige.
+- Supabase limita los correos de Auth por hora aunque los envíe el hook
+  (Authentication → Rate Limits). Con el valor por defecto, unos pocos intentos
+  fallidos bloquean el login con "Demasiados intentos".
 
 ### Variables de IA
 

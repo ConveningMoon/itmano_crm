@@ -101,6 +101,10 @@ tareas: `docs/superpowers/plans/2026-11-19-saas-fase-03-correo.md` (local: `docs
 
 ### Probar el hook en sandbox (después del merge a `main`)
 
+✅ Hecho el 2026-11-30. Sandbox también necesitó su propia
+`RESEND_API_KEY_ITMANO` (estaba vacía) y subir el tope de correos en
+Authentication → Rate Limits.
+
 El hook necesita una URL pública estable: la de producción del proyecto
 sandbox, `https://itmano-crm-sandbox.vercel.app`, que sale de `main`.
 
