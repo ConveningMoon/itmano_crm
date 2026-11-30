@@ -162,3 +162,10 @@ Anota aquí, con fecha, lo que una fase descubrió y cambia a otra.
   `EMAIL_TEST_ALLOWLIST`. Supabase aplica igual su tope de correos de Auth por
   hora: con el valor por defecto (2/h) unos pocos intentos fallidos bloquean el
   login; en sandbox se subió en Authentication → Rate Limits.
+- 2026-12-01 — Fase 4: las fotos se pueden servir por `/api/img/<bucket>/<ruta>?w=`
+  (anchos 320–1920, `fmt=jpeg` para correos y Open Graph). Toda página, correo
+  o prompt nuevo que muestre imágenes de Storage debe usar `imageRouteUrl()`,
+  no la URL de Supabase. Todo borrado nuevo de archivos debe pasar por
+  `filterUnreferenced()` (`src/lib/storage/references.ts`). Las rutas que usan
+  sharp se declaran en `outputFileTracingIncludes` por prefijo: una llave con
+  corchetes (`/leads/[id]`) no casa y el check del build la rechaza.

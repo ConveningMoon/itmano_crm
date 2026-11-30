@@ -37,34 +37,43 @@ de Supabase antes y después de esta fase y añadirlo a `provider_settings`.
 ## Tareas
 
 - [ ] **Medir egress** actual en Supabase → Usage y anotarlo en el Registro
-      del README.
-- [ ] **Huérfanos:** cron semanal que detecte objetos de `property-media`,
-      `newsletter-media` y `tenant-assets` sin referencia (`properties.image_url`,
-      `gallery`, `detail_pdf_url`, `newsletter_editions`, `tenants.logo_url`,
-      `agents.cover_photo_url`, `studio_*`) con más de 7 días de antigüedad.
-      Primero sólo informar al panel. Borrar automáticamente sólo tras aprobar
-      Dylan la política: es un borrado masivo, sujeto a la regla de
-      confirmación de `AGENTS.md`.
-- [ ] **Borrar al borrar:** al eliminar una propiedad, una foto de la galería,
-      una edición o un logo, borrar su objeto en el mismo flujo. Buscar cada
-      punto de borrado con `rg`.
-- [ ] **Fotos más ligeras:** bajar `MAX_IMAGE_DIMENSION` de 2560 a 1920 px y
-      calidad a ~78 (medir antes en 20 fotos reales: tamaño y comparación
-      visual). Estimado: −40 a −50% por foto. Aplica también a
-      `newsletter-media`, que hoy guarda JPEG/PNG de hasta 3 MB sin convertir.
-- [ ] **Recompresión de lo existente** (opcional y con aprobación): script
-      idempotente que reprocesa las fotos de A&J a la nueva especificación,
-      con copia previa y en sandbox primero. Ahorro estimado: ~100 MB.
-- [ ] **Tope por propiedad según plan** (con la fase 6): p. ej. 25 fotos en
-      Growth y 40 en Partner. Hoy hay propiedades con ~35.
-- [ ] **Egress de las webs externas:** que `integration-prompt.ts` entregue
-      URLs servidas por el dominio de la app con transformación (p. ej.
-      `/_next/image` con `w` y `q`, o una ruta propia cacheada en CDN) en
-      lugar del objeto original de Supabase. Vercel cachea la transformación,
-      y el egress de Supabase pasa a ser una descarga por imagen y tamaño.
-      Medir el costo de Image Optimization en Vercel Pro antes de activarlo.
-- [ ] Mostrar Storage por tenant en el panel (fase 2) y en Configuración del
-      propio cliente ("Tu almacenamiento").
+      del README (paso de Dylan).
+- [x] **Huérfanos** (2026-12-01): `find_storage_orphans()` recorre todas las
+      columnas de texto, `text[]` y `json(b)` de `public` (más las rutas del
+      Estudio) y marca como huérfano sólo lo que ningún texto menciona, con más
+      de 7 días. El cron diario `platform-ops` refresca `storage_orphans`;
+      `/admin/operacion` los lista y el botón "Borrar huérfanos" recomprueba
+      cada nombre (`storage_objects_still_orphaned`) antes de borrarlo. Nada se
+      borra solo. Primera detección en producción: 56 objetos, 26 MB.
+- [x] **Borrar al borrar:** agentes (foto), canales (imágenes de su página) e
+      imágenes del Estudio borran sus archivos tras borrar la fila, sólo si
+      `is_storage_object_referenced()` dice que nadie más los usa. Propiedades,
+      ediciones y logo ya borraban sus archivos.
+- [x] **Fotos más ligeras:** 1920 px, calidad 78 (`limits.ts`,
+      `src/lib/images/convert.ts`). Medido en 20 fotos de A&J: −53 %, 153 KB
+      de media. Newsletters, imágenes de páginas alojadas y foto de agente
+      pasan a WebP; el logo no (va en correos).
+- [x] **Recompresión de lo existente:** descartada por Dylan.
+- [x] **Tope por propiedad según plan:** Growth y Esencial 25, Partner 40;
+      cortesía y super_admin sin tope; lo ya guardado se conserva.
+- [x] **Egress:** ruta propia `/api/img/<bucket>/<ruta>?w=` (sharp + CDN de
+      Vercel, URL canónica obligatoria). La usan `/hp`, RSVP, `/nl`, el Open
+      Graph de `/nl` y los correos de open house (JPEG 640 px). El prompt de
+      newsletters y `docs/agents/domains.md` explican cómo migrar webs
+      externas; la de A&J sigue con URLs de Supabase hasta migrarla.
+- [x] **Storage por tenant:** el panel ya lo tenía; Configuración muestra
+      "Tu almacenamiento" al owner (`tenant_storage_usage`).
+
+## Pendientes conocidos
+
+- El logo (`removeOldLogoObject`) y `removePropertyMedia` borran sin pasar por
+  `is_storage_object_referenced()`: una foto de propiedad o un logo pegado en
+  otra parte se perdería al borrar el original.
+- `find_storage_orphans` e `is_storage_object_referenced` buscan con `strpos`
+  sobre todos los textos: bien con cientos de objetos, lento con decenas de
+  miles. Si el cron empieza a fallar por tiempo, extraer los nombres a un set.
+- `tenant_storage_usage` recorre `storage.objects` completo en cada visita a
+  Configuración (aceptable hoy).
 
 ## Criterio de terminado
 
