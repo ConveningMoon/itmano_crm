@@ -9,7 +9,9 @@ const ws = require('ws') as typeof WebSocket
 
 // Fase 4: la migración 20261130120000_fase04_storage añade la detección de
 // huérfanos de Storage (storage_reference_texts, find_storage_orphans,
-// storage_orphans, refresh_storage_orphans) y tenant_storage_usage.
+// storage_orphans, refresh_storage_orphans) y tenant_storage_usage; la
+// 20261201120000_fase04_storage_referencias, el mismo criterio por objeto
+// (is_storage_object_referenced) y por lote (storage_objects_still_orphaned).
 //
 // Sube objetos reales a property-media y los referencia desde una propiedad de
 // prueba: un mock no detectaría que la búsqueda por strpos deja de ver una forma
@@ -25,6 +27,11 @@ const FUNCIONES: { nombre: string; args: Record<string, unknown> }[] = [
   { nombre: 'find_storage_orphans', args: { min_age: '0 seconds' } },
   { nombre: 'refresh_storage_orphans', args: {} },
   { nombre: 'tenant_storage_usage', args: { p_tenant_id: 'tenant-rls-test-a' } },
+  { nombre: 'is_storage_object_referenced', args: { p_bucket: 'property-media', p_name: 'x.webp' } },
+  {
+    nombre: 'storage_objects_still_orphaned',
+    args: { p_bucket: 'property-media', p_names: ['x.webp'], min_age: '0 seconds' },
+  },
 ]
 
 describe.skipIf(!URL || !KEY || !ANON)('fase 4: huérfanos de Storage y uso por tenant', () => {
@@ -130,6 +137,70 @@ describe.skipIf(!URL || !KEY || !ANON)('fase 4: huérfanos de Storage y uso por 
     const media = (data ?? []).find(f => f.bucket_id === BUCKET)
     expect(media?.objects).toBeGreaterThanOrEqual(1)
     expect(media?.bytes).toBeGreaterThanOrEqual(contenido.byteLength)
+  })
+
+  it('is_storage_object_referenced: URL pública, /api/img y espacios como %20', async () => {
+    for (const [ruta, esperado] of [
+      [rutas.url, true],
+      [rutas.api, true],
+      [rutas.espacio, true],
+      [rutaTenant, true],
+      [rutas.huerfano, false],
+      [`${prefijo}no-existe.webp`, false],
+    ] as const) {
+      const { data, error } = await client.rpc('is_storage_object_referenced', {
+        p_bucket: BUCKET,
+        p_name: ruta,
+      })
+      expect(error?.message, ruta).toBeUndefined()
+      expect(data, ruta).toBe(esperado)
+    }
+  })
+
+  it('is_storage_object_referenced: templates/ y mockups/ de studio-images siempre cuentan', async () => {
+    for (const [bucket, ruta, esperado] of [
+      ['studio-images', `templates/${corrida}/thumb.png`, true],
+      ['studio-images', `mockups/${corrida}/a.png`, true],
+      ['studio-images', `${corrida}/templates/a.png`, false],
+      [BUCKET, `templates/${corrida}/thumb.png`, false],
+    ] as const) {
+      const { data, error } = await client.rpc('is_storage_object_referenced', {
+        p_bucket: bucket,
+        p_name: ruta,
+      })
+      expect(error?.message, `${bucket}/${ruta}`).toBeUndefined()
+      expect(data, `${bucket}/${ruta}`).toBe(esperado)
+    }
+  })
+
+  it('storage_objects_still_orphaned devuelve sólo los revisados que siguen huérfanos', async () => {
+    const revisados = [...Object.values(rutas), rutaTenant, `${prefijo}no-existe.webp`]
+    const { data, error } = await client.rpc('storage_objects_still_orphaned', {
+      p_bucket: BUCKET,
+      p_names: revisados,
+      min_age: '0 seconds',
+    })
+    expect(error?.message).toBeUndefined()
+    expect(data).toEqual([rutas.huerfano])
+
+    // Otro bucket: el mismo nombre no es ese objeto.
+    const otro = await client.rpc('storage_objects_still_orphaned', {
+      p_bucket: 'newsletter-media',
+      p_names: revisados,
+      min_age: '0 seconds',
+    })
+    expect(otro.error?.message).toBeUndefined()
+    expect(otro.data).toEqual([])
+  })
+
+  it('storage_objects_still_orphaned respeta min_age', async () => {
+    const { data, error } = await client.rpc('storage_objects_still_orphaned', {
+      p_bucket: BUCKET,
+      p_names: [rutas.huerfano],
+      min_age: '7 days',
+    })
+    expect(error?.message).toBeUndefined()
+    expect(data).toEqual([])
   })
 
   it('anon y authenticated no ejecutan las funciones ni leen storage_orphans', async () => {

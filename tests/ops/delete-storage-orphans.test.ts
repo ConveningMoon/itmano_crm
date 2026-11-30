@@ -6,12 +6,14 @@ const revalidate = vi.fn()
 vi.mock('next/cache', () => ({ revalidatePath: (...a: unknown[]) => revalidate(...a) }))
 vi.mock('@/lib/services/telegram', () => ({ setTelegramWebhook: vi.fn() }))
 
-// Admin client simulado: storage_orphans (lo revisado), find_storage_orphans
-// (lo huérfano ahora) y storage.from(bucket).remove(names).
+// Admin client simulado: storage_orphans (lo revisado),
+// storage_objects_still_orphaned (qué de un lote revisado sigue huérfano ahora)
+// y storage.from(bucket).remove(names).
 type Row = { bucket_id: string; name: string; size_bytes: number; object_created_at: string; detected_at: string }
 let reviewed: Row[] = []
 let live: { bucket_id: string; name: string }[] = []
 let liveError: string | null = null
+let liveErrorOnce = false
 const rpc = vi.fn()
 const remove = vi.fn()
 const rowDeletes: { bucket: string; names: string[] }[] = []
@@ -53,9 +55,22 @@ const row = (bucket: string, name: string, size = 100): Row => ({
 
 beforeEach(() => {
   ctx.mockReset(); revalidate.mockReset(); rpc.mockReset(); remove.mockReset()
-  reviewed = []; live = []; liveError = null; rowDeletes.length = 0; rowDeleteError = null
+  reviewed = []; live = []; liveError = null; liveErrorOnce = false; rowDeletes.length = 0; rowDeleteError = null
   ctx.mockResolvedValue({ role: 'super_admin' })
-  rpc.mockImplementation(async () => ({ data: liveError ? null : live, error: liveError ? { message: liveError } : null }))
+  // Simula la función: de los nombres pedidos, los que siguen huérfanos en ese bucket.
+  rpc.mockImplementation(async (fn: string, args: { p_bucket: string; p_names: string[]; min_age: string }) => {
+    if (fn !== 'storage_objects_still_orphaned') throw new Error(`rpc inesperada: ${fn}`)
+    if (liveError) {
+      const message = liveError
+      if (liveErrorOnce) liveError = null
+      return { data: null, error: { message } }
+    }
+    const names = new Set(args.p_names)
+    return {
+      data: live.filter(o => o.bucket_id === args.p_bucket && names.has(o.name)).map(o => o.name),
+      error: null,
+    }
+  })
   // Por defecto Storage borra todo lo pedido.
   remove.mockImplementation(async (_b: string, names: string[]) => ({ data: names.map(name => ({ name })), error: null }))
   vi.spyOn(console, 'info').mockImplementation(() => {})
@@ -79,7 +94,10 @@ describe('deleteStorageOrphans', () => {
       { bucket_id: 'tenant-assets', name: 'nuevo.png' },
     ]
     const r = await deleteStorageOrphans()
-    expect(rpc).toHaveBeenCalledWith('find_storage_orphans', { min_age: '7 days' })
+    expect(rpc.mock.calls).toEqual([
+      ['storage_objects_still_orphaned', { p_bucket: 'property-media', p_names: ['a.jpg', 'b.jpg'], min_age: '7 days' }],
+      ['storage_objects_still_orphaned', { p_bucket: 'studio-images', p_names: ['c.png'], min_age: '7 days' }],
+    ])
     expect(r).toEqual({ ok: true, deleted: 2, bytes: 350, failed: 0, skipped: 1 })
     expect(remove.mock.calls).toEqual([['property-media', ['a.jpg']], ['studio-images', ['c.png']]])
     expect(rowDeletes).toEqual([{ bucket: 'property-media', names: ['a.jpg'] }, { bucket: 'studio-images', names: ['c.png'] }])
@@ -93,10 +111,11 @@ describe('deleteStorageOrphans', () => {
     expect(remove).not.toHaveBeenCalled()
   })
 
-  it('borra en lotes de 100', async () => {
+  it('recomprueba y borra en lotes de 100', async () => {
     reviewed = Array.from({ length: 250 }, (_, i) => row('property-media', `f${i}.jpg`, 1))
     live = reviewed.map(r => ({ bucket_id: r.bucket_id, name: r.name }))
     const r = await deleteStorageOrphans()
+    expect(rpc.mock.calls.map(c => (c[1] as { p_names: string[] }).p_names.length)).toEqual([100, 100, 50])
     expect(remove.mock.calls.map(c => (c[1] as string[]).length)).toEqual([100, 100, 50])
     expect(r).toEqual({ ok: true, deleted: 250, bytes: 250, failed: 0, skipped: 0 })
   })
@@ -128,11 +147,39 @@ describe('deleteStorageOrphans', () => {
     expect(await deleteStorageOrphans()).toEqual({ ok: true, deleted: 1, bytes: 10, failed: 0, skipped: 0 })
   })
 
-  it('si no se puede recalcular, no borra nada', async () => {
+  it('más de 1000 revisados: cada lote se recomprueba por su cuenta (sin corte de max_rows)', async () => {
+    reviewed = Array.from({ length: 1205 }, (_, i) => row('property-media', `f${i}.jpg`, 1))
+    // Sólo los múltiplos de 3 siguen huérfanos.
+    live = reviewed.filter((_, i) => i % 3 === 0).map(r => ({ bucket_id: r.bucket_id, name: r.name }))
+    const r = await deleteStorageOrphans()
+    expect(rpc).toHaveBeenCalledTimes(13)
+    expect(r).toEqual({ ok: true, deleted: 402, bytes: 402, failed: 0, skipped: 803 })
+    const removed = remove.mock.calls.flatMap(c => c[1] as string[])
+    expect(removed).toEqual(live.map(o => o.name))
+  })
+
+  it('si la recomprobación de un lote falla, ese lote no se borra y los demás siguen', async () => {
+    reviewed = Array.from({ length: 150 }, (_, i) => row('property-media', `f${i}.jpg`, 1))
+    live = reviewed.map(r => ({ bucket_id: r.bucket_id, name: r.name }))
+    liveError = 'timeout'
+    liveErrorOnce = true
+    const r = await deleteStorageOrphans()
+    expect(r).toEqual({ ok: true, deleted: 50, bytes: 50, failed: 100, skipped: 0 })
+    expect(remove.mock.calls.map(c => (c[1] as string[])[0])).toEqual(['f100.jpg'])
+  })
+
+  it('si no se puede recomprobar nada, no borra nada', async () => {
     reviewed = [row('property-media', 'a.jpg')]
+    live = [{ bucket_id: 'property-media', name: 'a.jpg' }]
     liveError = 'timeout'
     const r = await deleteStorageOrphans()
-    expect(r.ok).toBe(false)
+    expect(r).toEqual({ ok: true, deleted: 0, bytes: 0, failed: 1, skipped: 0 })
+    expect(remove).not.toHaveBeenCalled()
+  })
+
+  it('sin revisados no llama a la base ni a Storage', async () => {
+    expect(await deleteStorageOrphans()).toEqual({ ok: true, deleted: 0, bytes: 0, failed: 0, skipped: 0 })
+    expect(rpc).not.toHaveBeenCalled()
     expect(remove).not.toHaveBeenCalled()
   })
 })

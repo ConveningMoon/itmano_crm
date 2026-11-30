@@ -3567,6 +3567,10 @@ export type Database = {
         Args: { p_sequence_id: string; p_steps: Json; p_tenant_id: string }
         Returns: Json
       }
+      is_storage_object_referenced: {
+        Args: { p_bucket: string; p_name: string }
+        Returns: boolean
+      }
       is_super_admin: { Args: never; Returns: boolean }
       lead_analytics_stats: {
         Args: { p_agent_id?: string; p_months?: number; p_tenant_id?: string }
@@ -3730,6 +3734,10 @@ export type Database = {
       sequence_email_metrics: {
         Args: { p_sequence_ids?: string[]; p_tenant_id?: string }
         Returns: Json
+      }
+      storage_objects_still_orphaned: {
+        Args: { min_age: string; p_bucket: string; p_names: string[] }
+        Returns: string[]
       }
       storage_reference_texts: { Args: never; Returns: string[] }
       table_grants_snapshot: { Args: never; Returns: Json }
