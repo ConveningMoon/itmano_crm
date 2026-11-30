@@ -28,11 +28,11 @@ cerrar la fase 8, actualiza esa sección de `product.md`.
 | 0 | Línea base medida el 2026-11-18 | [00-linea-base.md](00-linea-base.md) | — | ✅ referencia |
 | 1 | Seguridad y limpieza rápida | [fase-01-seguridad-limpieza.md](fase-01-seguridad-limpieza.md) | — | ✅ mergeada con el PR #311 (2026-11-20) |
 | 2 | Panel de operación y alertas | [fase-02-panel-operacion.md](fase-02-panel-operacion.md) | 1 | 🟨 2A mergeada con el PR #311 (2026-11-20); falta anotar los datos de proveedores y la 2B |
-| 3 | Correo: Magic Links, cuotas de Resend y crons | [fase-03-correo-auth-crons.md](fase-03-correo-auth-crons.md) | 2 (tabla de métricas) | 🟨 código mergeado (PR #311, 2026-11-20); faltan los pasos de Dylan (hook, cron-job.org, Inbound y D8) |
+| 3 | Correo: Magic Links, cuotas de Resend y crons | [fase-03-correo-auth-crons.md](fase-03-correo-auth-crons.md) | 2 (tabla de métricas) | 🟨 código mergeado (PR #311, 2026-11-20); hook probado en sandbox (2026-11-30); faltan pasar producción al hook, cron-job.org, Inbound y D8 |
 | 4 | Storage: optimización y limpieza | [fase-04-storage.md](fase-04-storage.md) | — (paralela a 2-3) | ⬜ pendiente |
 | 5 | Cobros con Paddle Live | [fase-05-cobros-paddle.md](fase-05-cobros-paddle.md) | 1 | 🟨 código hecho en `feat/saas-fase-05-paddle` (2026-11-20); faltan el catálogo y las variables en Paddle sandbox y Live, la prueba de punta a punta y el primer cobro real |
 | 6 | Límites del plan en código | [fase-06-limites-plan.md](fase-06-limites-plan.md) | 5 | ✅ mergeada con el PR #317 (2026-11-28) |
-| 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | 🟨 código en `claude/saas-fase-07-telegram-6fd23b` (2026-11-29); migración en sandbox y producción; reparto de sandbox activo; faltan el bot de pruebas, `TELEGRAM_WEBHOOK_SECRET`, el PR y registrar el webhook en cada entorno |
+| 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | ✅ mergeada con los PR #319 y #320 (2026-11-30); webhook registrado y prueba de punta a punta hecha en sandbox |
 | 8 | Alta y onboarding autoservicio | [fase-08-alta-autoservicio.md](fase-08-alta-autoservicio.md) | 3, 5, 6, 7 | ⬜ pendiente |
 | 9 | Proveedores de IA: gasto y crédito real | [fase-09-proveedores-ia.md](fase-09-proveedores-ia.md) | 2 | ✅ mergeada con el PR #318 (2026-11-29) |
 | 10 | Legal, soporte y operación SaaS | [fase-10-legal-soporte.md](fase-10-legal-soporte.md) | 8 | ⬜ pendiente |
@@ -151,3 +151,14 @@ Anota aquí, con fecha, lo que una fase descubrió y cambia a otra.
   `itmano-crm-sandbox.vercel.app` (Vault `notifications_dispatch_url` +
   secreto propio). Una notificación insertada en sandbox puede enviar Telegram
   con el bot que tenga ese proyecto: usa siempre el bot de pruebas allí.
+- 2026-11-30 — Fase 7: `VERCEL_PROJECT_PRODUCTION_URL` es el dominio propio
+  más corto del proyecto, y en `itmano-crm` es `lm.itmano.com` (landings), no
+  `app.itmano.com`. El primer registro del webhook cayó ahí. Producción define
+  `NEXT_PUBLIC_APP_URL=https://app.itmano.com` y la guarda rechaza los hosts de
+  páginas alojadas (PR #320). Cualquier código nuevo que necesite el dominio de
+  la app debe usar `NEXT_PUBLIC_APP_URL`, no esa variable.
+- 2026-11-30 — Fase 3: el Send Email Hook quedó activo en sandbox, con
+  `RESEND_API_KEY_ITMANO` propia, `SEND_EMAIL_HOOK_SECRET` y
+  `EMAIL_TEST_ALLOWLIST`. Supabase aplica igual su tope de correos de Auth por
+  hora: con el valor por defecto (2/h) unos pocos intentos fallidos bloquean el
+  login; en sandbox se subió en Authentication → Rate Limits.

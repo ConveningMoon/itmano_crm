@@ -52,6 +52,8 @@ conecta el suyo desde Configuración.
 
 ## Pasos de Dylan
 
+Todos hechos el 2026-11-30.
+
 1. Crear el bot de pruebas en BotFather y poner su token como
    `TELEGRAM_BOT_TOKEN` en `.env.local` y en `itmano-crm-sandbox`, reemplazando
    el actual.
