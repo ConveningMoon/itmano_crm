@@ -9,7 +9,8 @@ import { alertsTelegramText, deliverPlatformAlerts } from '@/lib/services/platfo
 // La pasada diaria del panel de operación (cron /api/cron/platform-ops):
 //   1. foto de métricas en platform_metrics (tendencia, no sólo el hoy),
 //   2. alertas nuevas por Telegram a los super_admin (deduplicadas),
-//   3. purga de lo que tiene más de RETENTION_DAYS.
+//   3. purga de lo que tiene más de RETENTION_DAYS,
+//   4. detección de archivos huérfanos de Storage (storage_orphans).
 // Cada paso corre aislado: uno que falla no impide los otros.
 
 const RETENTION_DAYS = 400
@@ -18,6 +19,8 @@ export interface PlatformOpsReport {
   metrics:  number
   alerts:   { candidates: number; new: number; delivered: boolean | null }
   purged:   boolean
+  /** Última detección de huérfanos de Storage. null si el paso falló. */
+  orphans:  { count: number; bytes: number } | null
   errors:   string[]
   /** Lecturas externas que fallaron (saldo, facturación): no ponen 500 en el cron. */
   warnings: string[]
@@ -105,7 +108,7 @@ async function readProviders(db: Db, now: Date, report: PlatformOpsReport): Prom
 
 export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOpsReport> {
   const db = createAdminClient()
-  const report: PlatformOpsReport = { metrics: 0, alerts: { candidates: 0, new: 0, delivered: null }, purged: false, errors: [], warnings: [] }
+  const report: PlatformOpsReport = { metrics: 0, alerts: { candidates: 0, new: 0, delivered: null }, purged: false, orphans: null, errors: [], warnings: [] }
 
   // 0. Lecturas externas en paralelo, ANTES de armar el modelo para que vea el
   //    saldo de hoy. Sus fallos son avisos, no errores.
@@ -150,6 +153,19 @@ export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOp
     report.purged = true
   } catch (err) {
     report.errors.push(`purge: ${err instanceof Error ? err.message : String(err)}`)
+  }
+
+  // 4. Huérfanos de Storage: reemplaza storage_orphans con los objetos de más
+  //    de 7 días que nada en la base referencia. Nada se borra aquí: el borrado
+  //    es manual desde /admin/operacion. Un fallo es aviso, no error: no pone
+  //    el latido en rojo.
+  try {
+    const { data, error } = await db.rpc('refresh_storage_orphans')
+    if (error) throw new Error(error.message)
+    const row = (Array.isArray(data) ? data[0] : data) as { orphans?: number | string; bytes?: number | string } | null | undefined
+    report.orphans = { count: Number(row?.orphans ?? 0), bytes: Number(row?.bytes ?? 0) }
+  } catch (err) {
+    report.warnings.push(`storage_orphans: detección no disponible (${err instanceof Error ? err.message : String(err)})`)
   }
 
   return report

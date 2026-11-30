@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { setTelegramWebhook } from '@/lib/services/telegram'
 import { webhookRegistration } from '@/lib/telegram/webhook-guard'
+import { fetchStorageOrphanRows, type StorageOrphanRow } from '@/lib/data/storage-orphans'
 
 // Edición de provider_settings (migración platform_ops): lo que ITMANO contrata
 // y el sistema no puede leer de cada proveedor. Sólo super_admin.
@@ -106,4 +107,89 @@ export async function registerTelegramWebhook(): Promise<{ ok: true } | { ok: fa
 
   revalidatePath('/admin/operacion')
   return { ok: true }
+}
+
+// ─── Archivos huérfanos de Storage (spec fase 4, §4) ─────────────────────────
+//
+// Borra lo que el super_admin revisó en el panel (storage_orphans) y que sigue
+// huérfano ahora mismo: entre la detección y el clic alguien pudo volver a usar
+// un archivo. Nada se borra que no esté en las dos listas.
+
+const ORPHAN_BATCH = 100
+
+export type DeleteStorageOrphansResult =
+  | { ok: true; deleted: number; bytes: number; failed: number; skipped: number }
+  | { ok: false; error: string }
+
+const orphanKey = (bucket: string, name: string) => `${bucket}\u0000${name}`
+
+export async function deleteStorageOrphans(): Promise<DeleteStorageOrphansResult> {
+  const ctx = await getCurrentTenantContext()
+  if (ctx.role !== 'super_admin') return { ok: false, error: 'Solo un administrador de ITMANO puede borrar archivos huérfanos.' }
+
+  const db = createAdminClient()
+
+  // (a) lo revisado y (b) lo que es huérfano ahora, en paralelo.
+  let reviewed: StorageOrphanRow[]
+  let current: Set<string>
+  try {
+    const [rows, live] = await Promise.all([
+      fetchStorageOrphanRows(db),
+      db.rpc('find_storage_orphans', { min_age: '7 days' }),
+    ])
+    if (live.error) throw new Error(`find_storage_orphans: ${live.error.message}`)
+    reviewed = rows
+    current = new Set(((live.data ?? []) as { bucket_id: string; name: string }[]).map(o => orphanKey(o.bucket_id, o.name)))
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+
+  // (c) intersección, agrupada por bucket.
+  const byBucket = new Map<string, StorageOrphanRow[]>()
+  let skipped = 0
+  for (const r of reviewed) {
+    if (!current.has(orphanKey(r.bucket, r.name))) { skipped += 1; continue }
+    const list = byBucket.get(r.bucket) ?? []
+    list.push(r)
+    byBucket.set(r.bucket, list)
+  }
+
+  // (d) borrado en lotes de 100 y (e) limpieza de las filas borradas. Un lote
+  // que falla se anota y se sigue con el siguiente.
+  let deleted = 0
+  let bytes = 0
+  let failed = 0
+  const errors: string[] = []
+  for (const [bucket, rows] of byBucket) {
+    for (let i = 0; i < rows.length; i += ORPHAN_BATCH) {
+      const batch = rows.slice(i, i + ORPHAN_BATCH)
+      const names = batch.map(r => r.name)
+      const { data, error } = await db.storage.from(bucket).remove(names)
+      if (error) {
+        failed += batch.length
+        errors.push(`${bucket}: ${error.message}`)
+        continue
+      }
+      // Storage devuelve los objetos que borró: lo que no vuelve no se dio por borrado.
+      const removedNames = new Set((data ?? []).map(o => o.name))
+      const removed = batch.filter(r => removedNames.has(r.name))
+      failed += batch.length - removed.length
+      deleted += removed.length
+      bytes += removed.reduce((sum, r) => sum + r.sizeBytes, 0)
+      if (removed.length === 0) continue
+
+      const { error: rowsError } = await db
+        .from('storage_orphans')
+        .delete()
+        .eq('bucket_id', bucket)
+        .in('name', removed.map(r => r.name))
+      // El objeto ya no existe; la fila sobrante la reemplaza la próxima detección.
+      if (rowsError) errors.push(`storage_orphans ${bucket}: ${rowsError.message}`)
+    }
+  }
+
+  console.info(JSON.stringify({ service: 'storage-orphans', action: 'delete', deleted, bytes, failed, skipped, errors }))
+
+  revalidatePath('/admin/operacion')
+  return { ok: true, deleted, bytes, failed, skipped }
 }
