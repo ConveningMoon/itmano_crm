@@ -359,7 +359,8 @@ afecta a las alertas de plataforma.
   usan el bot de pruebas. La tarjeta "Bot de Telegram" de `/admin/operacion`
   muestra el estado (`getWebhookInfo`) y registra el webhook con
   `setWebhook` (`secret_token`, `allowed_updates` `message` y `my_chat_member`)
-  en `https://${VERCEL_PROJECT_PRODUCTION_URL}/api/webhooks/telegram`. La guarda
+  en `<NEXT_PUBLIC_APP_URL o https://VERCEL_PROJECT_PRODUCTION_URL>/api/webhooks/telegram`
+  (rechaza los hosts de páginas alojadas como `lm.itmano.com`). La guarda
   (`src/lib/telegram/webhook-guard.ts`) sólo permite registrar con
   `VERCEL_ENV === 'production'`: las previews de `itmano-crm` tienen el token
   del bot real y `setWebhook` reemplaza el anterior.

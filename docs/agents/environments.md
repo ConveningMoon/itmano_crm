@@ -111,6 +111,24 @@ Cambiar Supabase a sandbox no neutraliza automáticamente otras credenciales:
   `https://itmano-crm-sandbox.vercel.app/api/notifications/dispatch`.
 - Tras cada despliegue nuevo de un entorno, "Registrar webhook" en
   `/admin/operacion` (sólo desde su despliegue de producción).
+- `NEXT_PUBLIC_APP_URL=https://app.itmano.com` en `itmano-crm` Production: el
+  webhook se registra en ese dominio. Sin ella se usaría
+  `VERCEL_PROJECT_PRODUCTION_URL`, que es el dominio propio más corto del
+  proyecto (`lm.itmano.com`, de landings) y la guarda lo rechaza. Sandbox no la
+  necesita: su dominio es `itmano-crm-sandbox.vercel.app`.
+
+### Auth de sandbox
+
+- Supabase sandbox → Authentication → URL Configuration → Redirect URLs debe
+  incluir `https://itmano-crm-sandbox.vercel.app/**`, `http://localhost:3000/**`
+  y `https://*-james-dylans-projects.vercel.app/**`. Si la URL que pide el login
+  no está, Supabase usa la Site URL (`localhost:3000`).
+- Sandbox envía el Magic Link con el SMTP de Supabase, no con el Send Email
+  Hook. `/auth/callback` sólo acepta `token_hash`, así que la plantilla
+  "Magic Link" de sandbox debe enlazar a
+  `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email` en vez de
+  `{{ .ConfirmationURL }}`; con esta última el callback recibe un `code` y
+  responde `auth_callback_failed`.
 
 ### Variables de IA
 
