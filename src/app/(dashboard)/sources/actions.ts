@@ -12,9 +12,11 @@ import { requireWriteAccess, requireChannelWriteAccess, assertCanWriteChannel, a
 import { recordAiUsage } from '@/lib/services/ai-usage'
 import { assertAiWithinLimit } from '@/lib/services/ai-limit'
 import { createPlatformRequest } from '@/lib/services/platform-requests'
-import { HostedPageConfigSchema } from '@/lib/hosted-page'
+import { HostedPageConfigSchema, hostedPageImageUrls } from '@/lib/hosted-page'
+import { columns } from '@/lib/supabase/columns'
 import { buildIntegrationPrompt, getFitCatalog } from '@/lib/services/integration-prompt'
 import { getBusinessProfile } from '@/lib/data/business-profile'
+import { filterUnreferenced } from '@/lib/storage/references'
 
 // ─── Página alojada del canal (constructor — migración 060) ───────────────────
 // Guarda acquisition_channels.hosted_page. La escribe quien puede escribir la
@@ -109,7 +111,15 @@ export async function requestPageBuild(
 
 // ─── Imagen de la página alojada (bucket tenant-assets) ───────────────────────
 // Portada del material, foto del agente, etc. Igual patrón que el logo del
-// tenant: bucket público, path por tenant, service role.
+// tenant: bucket público, path por tenant, service role. Se guardan en WebP de
+// 1920 px como mucho (src/lib/images/convert.ts): estas imágenes sólo se pintan
+// en la página alojada, nunca en correos, así que WebP no limita a nadie.
+//
+// La conversión (sharp) se carga con import() dentro de uploadHostedImage: las
+// demás acciones de este módulo, que importan /sources, /sources/[slug],
+// /leads/[id] y /properties/[id], no pagan la carga de sharp. El import
+// dinámico sigue trazado, así que esas rutas mantienen SHARP_NATIVE en
+// next.config.ts.
 
 const HOSTED_IMG_BUCKET = 'tenant-assets'
 const MAX_IMG_BYTES = 4 * 1024 * 1024 // 4 MB
@@ -133,13 +143,20 @@ export async function uploadHostedImage(
   if (!IMG_EXT[file.type]) return { ok: false, error: 'La imagen debe ser PNG, JPG o WebP.' }
   if (file.size > MAX_IMG_BYTES) return { ok: false, error: 'La imagen supera el máximo de 4 MB.' }
 
+  const { convertImageToWebp, webpBlob } = await import('@/lib/images/convert')
+  let webp: Buffer
+  try {
+    webp = await convertImageToWebp(Buffer.from(await file.arrayBuffer()))
+  } catch {
+    return { ok: false, error: 'No se pudo procesar la imagen. Verifica que el archivo no esté dañado.' }
+  }
+
   const supabase = createAdminClient()
-  const path = `${ctx.tenant_id}/hosted/${crypto.randomUUID()}.${IMG_EXT[file.type]}`
-  const bytes = Buffer.from(await file.arrayBuffer())
+  const path = `${ctx.tenant_id}/hosted/${crypto.randomUUID()}.webp`
 
   const { error } = await supabase.storage
     .from(HOSTED_IMG_BUCKET)
-    .upload(path, bytes, { contentType: file.type, upsert: false })
+    .upload(path, webpBlob(webp), { contentType: 'image/webp', upsert: false })
   if (error) return { ok: false, error: error.message }
 
   const { data: pub } = supabase.storage.from(HOSTED_IMG_BUCKET).getPublicUrl(path)
@@ -160,6 +177,12 @@ function hostedPathFromPublicUrl(url: unknown): string | null {
 // reconciliar Storage cuando el constructor reemplaza/quita una imagen o se
 // cancela con subidas de la sesión (igual que en propiedades). Scoped a la
 // carpeta `<tenant>/hosted/` del tenant — nunca borra fuera de ella. Best-effort.
+//
+// El editor la llama después de guardar la página (o al cancelar, contra la
+// config publicada), así que la fila ya no menciona lo que se quitó. Si aun así
+// una imagen sigue referenciada —otra fuente la usa, o la llamada llega antes de
+// que la página se guarde— se conserva: la recoge el reporte de huérfanos de
+// /admin/operacion cuando de verdad nadie la use.
 export async function deleteHostedImages(
   urls: string[],
 ): Promise<{ ok: true }> {
@@ -168,21 +191,41 @@ export async function deleteHostedImages(
   if (denied) return { ok: true } // sin permiso de escritura: no-op silencioso
   if (!ctx.tenant_id) return { ok: true }
 
-  const prefix = `${ctx.tenant_id}/hosted/`
+  await removeHostedImageObjects(createAdminClient(), ctx.tenant_id, urls)
+  return { ok: true }
+}
+
+// Borra del bucket las imágenes alojadas de un tenant. Seguridad: sólo toca
+// rutas dentro de `<tenantId>/hosted/` — una URL de otra carpeta (la portada de
+// un agente, otro tenant, una URL externa) se ignora — y sólo las que nada en la
+// base sigue mencionando (src/lib/storage/references.ts). Best-effort: un fallo
+// se registra y nunca se propaga a la action que lo llama.
+async function removeHostedImageObjects(
+  supabase: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  urls: string[],
+): Promise<void> {
+  const prefix = `${tenantId}/hosted/`
   const paths: string[] = []
   for (const url of urls) {
     const p = hostedPathFromPublicUrl(url)
-    // Seguridad: solo dentro de la carpeta hosted del propio tenant.
-    if (p && p.startsWith(prefix)) paths.push(p)
+    if (p && p.startsWith(prefix) && !paths.includes(p)) paths.push(p)
   }
-  if (paths.length === 0) return { ok: true }
+  if (paths.length === 0) return
 
-  const supabase = createAdminClient()
-  const { error } = await supabase.storage.from(HOSTED_IMG_BUCKET).remove(paths)
-  if (error) {
-    console.error(JSON.stringify({ service: 'delete-hosted-images', tenant_id: ctx.tenant_id, error: error.message }))
+  try {
+    const removable = await filterUnreferenced(supabase, HOSTED_IMG_BUCKET, paths)
+    if (removable.length === 0) return
+    const { error } = await supabase.storage.from(HOSTED_IMG_BUCKET).remove(removable)
+    if (error) {
+      console.error(JSON.stringify({ service: 'delete-hosted-images', tenant_id: tenantId, error: error.message }))
+    }
+  } catch (e) {
+    console.error(JSON.stringify({
+      service: 'delete-hosted-images', tenant_id: tenantId,
+      error: e instanceof Error ? e.message : 'unknown',
+    }))
   }
-  return { ok: true }
 }
 
 // ─── Textos de la página con IA ───────────────────────────────────────────────
@@ -781,6 +824,10 @@ export async function archiveChannel(
 
 // ─── Permanently delete an archived channel (orphans its leads) ──────────────
 
+// hosted_page se lee antes de borrar: sus imágenes viven en Storage y la fila es
+// lo único que dice cuáles son.
+const DELETE_CHANNEL_COLUMNS = columns('acquisition_channels', ['id', 'name', 'channel_type', 'tenant_id', 'archived_at', 'hosted_page'])
+
 export async function deleteChannelPermanently(
   channelId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -795,7 +842,7 @@ export async function deleteChannelPermanently(
   // deleting, since the notification must be self-contained.
   let chQ = supabase
     .from('acquisition_channels')
-    .select('id, name, channel_type, tenant_id, archived_at')
+    .select(DELETE_CHANNEL_COLUMNS)
     .eq('id', channelId)
   if (ctx.tenant_id) chQ = chQ.eq('tenant_id', ctx.tenant_id)
   const { data: ch } = await chQ.maybeSingle()
@@ -831,8 +878,14 @@ export async function deleteChannelPermanently(
   }
 
   // e) Delete the channel row.
-  const { error: delErr } = await supabase.from('acquisition_channels').delete().eq('id', channelId)
+  const { error: delErr } = await supabase.from('acquisition_channels').delete().eq('id', channelId).eq('tenant_id', c.tenant_id)
   if (delErr) return { ok: false, error: delErr.message }
+
+  // f) Las imágenes de su página alojada, ya con la fila borrada (si no, su
+  //    propio hosted_page las seguiría referenciando). Con el tenant del CANAL,
+  //    no el del contexto: un super_admin sin tenant seleccionado también
+  //    borra fuentes.
+  await removeHostedImageObjects(supabase, c.tenant_id, hostedPageImageUrls(c.hosted_page))
 
   revalidatePath('/sources')
   revalidatePath('/emails')

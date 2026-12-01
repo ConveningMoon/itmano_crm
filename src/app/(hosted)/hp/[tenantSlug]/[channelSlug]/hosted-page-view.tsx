@@ -4,10 +4,15 @@ import { m } from 'motion/react'
 import { CalendarDays, Clock, MapPin, AtSign, MessageCircle, Check, ArrowRight } from 'lucide-react'
 import { HostedForm } from './hosted-form'
 import type { HostedPageConfig } from '@/lib/hosted-page'
+import { imageRouteSrcSet, imageRouteUrl } from '@/lib/images/image-route'
 
 // Vista pública de una página alojada — tema claro editorial (referencias del
 // usuario: evento a dos columnas con tarjeta oscura del formulario; lead magnet
 // multi-sección tipo landing). Animaciones con motion (m.*, whileInView).
+//
+// Las imágenes de Storage salen por /api/img (src/lib/images/image-route.ts):
+// una copia al ancho que se pinta, cacheada en el CDN, en vez del original.
+// Las URLs que no son de Storage (externas, estáticas) quedan igual.
 
 interface Tenant { id: string; name: string; slug: string; logo_url: string | null; primary_color: string | null }
 interface Channel { id: string; public_id: string; channel_type: string; name: string; slug: string }
@@ -78,7 +83,7 @@ export function HostedPageView({ tenant, channel, config }: { tenant: Tenant; ch
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '12px' }}>
             {tenant.logo_url ? (
               /* eslint-disable-next-line @next/next/no-img-element */
-              <img src={tenant.logo_url} alt={tenant.name} style={{ height: '36px', width: 'auto', display: 'block' }} />
+              <img src={imageRouteUrl(tenant.logo_url, 320) ?? undefined} alt={tenant.name} style={{ height: '36px', width: 'auto', display: 'block' }} />
             ) : (
               <span style={{ width: '36px', height: '36px', borderRadius: '9px', background: `${P.accent}22`, border: `1px solid ${P.accent}66`, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: '15px', fontWeight: 800, color: P.accent }}>
                 {tenant.name.trim().slice(0, 1).toUpperCase()}
@@ -111,7 +116,8 @@ function SplitView({ tenant, channel, config, P, type }: { tenant: Tenant; chann
 
   // Fondo del encabezado a todo lo ancho (opcional), con velo claro para que el
   // texto oscuro y la tarjeta del formulario sigan legibles.
-  const bgImage = config.background_image_url || config.cover_image_url
+  // 1280 basta: va detrás de un velo del 90 % y nadie ve su detalle.
+  const bgImage = imageRouteUrl(config.background_image_url || config.cover_image_url, 1280)
   const heroBg = bgImage
     ? `linear-gradient(rgba(251,250,248,0.90), rgba(251,250,248,0.96)), url("${bgImage}")`
     : 'transparent'
@@ -217,7 +223,8 @@ function LeadMagnetView({ tenant, channel, config, P }: { tenant: Tenant; channe
   const hasIntro = !!intro?.name
   // Fondo del hero: la imagen de fondo propia; si no hay, cae a la portada del
   // material (compatibilidad con páginas ya publicadas).
-  const bgImage = config.background_image_url || config.cover_image_url
+  // 1280 basta: va detrás de un velo oscuro del 82–90 %.
+  const bgImage = imageRouteUrl(config.background_image_url || config.cover_image_url, 1280)
   const heroBg = bgImage
     ? `linear-gradient(to bottom, rgba(12,22,33,0.82), rgba(12,22,33,0.9)), url("${bgImage}")`
     : `radial-gradient(900px 500px at 15% -10%, ${P.accent}33, transparent 70%), ${P.inkDeep}`
@@ -262,7 +269,9 @@ function LeadMagnetView({ tenant, channel, config, P }: { tenant: Tenant; channe
                   <m.img
                     animate={{ y: [0, -10, 0] }}
                     transition={{ duration: 4, ease: 'easeInOut', repeat: Infinity }}
-                    src={config.cover_image_url}
+                    src={imageRouteUrl(config.cover_image_url, 640) ?? undefined}
+                    srcSet={imageRouteSrcSet(config.cover_image_url, [320, 640])}
+                    sizes="320px"
                     alt={config.headline}
                     style={{ position: 'relative', maxWidth: '320px', width: '100%', height: 'auto', borderRadius: '14px', boxShadow: '0 30px 60px -20px rgba(0,0,0,0.6)', display: 'block' }}
                   />
@@ -283,7 +292,7 @@ function LeadMagnetView({ tenant, channel, config, P }: { tenant: Tenant; channe
             <m.div {...rise} className="hpv-intro" style={{ background: P.paperAlt, border: `1px solid ${P.line}`, borderRadius: '20px', padding: 'clamp(24px, 4vw, 40px)' }}>
               {intro?.photo_url ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
-                <img src={intro.photo_url} alt={intro.name} style={{ width: '100%', maxWidth: '300px', aspectRatio: '4/5', objectFit: 'cover', borderRadius: '16px', border: `2px solid ${P.accent}44` }} />
+                <img src={imageRouteUrl(intro.photo_url, 640) ?? undefined} srcSet={imageRouteSrcSet(intro.photo_url, [320, 640])} sizes="300px" alt={intro.name} style={{ width: '100%', maxWidth: '300px', aspectRatio: '4/5', objectFit: 'cover', borderRadius: '16px', border: `2px solid ${P.accent}44` }} />
               ) : <div />}
               <div>
                 <Eyebrow color={P.accent} line={P.accent}>Quién lo preparó</Eyebrow>
@@ -320,7 +329,12 @@ function LeadMagnetView({ tenant, channel, config, P }: { tenant: Tenant; channe
                 <m.figure key={i} {...rise} transition={{ ...rise.transition, delay: i * 0.08 }} style={{ margin: 0, background: P.paper, border: `1px solid ${P.line}`, borderRadius: '18px', overflow: 'hidden', boxShadow: P.cardShadow, display: 'flex', flexDirection: 'column' }}>
                   {t.photo_url && (
                     /* eslint-disable-next-line @next/next/no-img-element */
-                    <img src={t.photo_url} alt={t.name} style={{ width: '100%', aspectRatio: '4/3', objectFit: 'cover', display: 'block' }} />
+                    <img
+                      src={imageRouteUrl(t.photo_url, 640) ?? undefined}
+                      srcSet={imageRouteSrcSet(t.photo_url, [320, 640, 960])}
+                      sizes="(max-width: 600px) calc(100vw - 48px), (max-width: 940px) calc(50vw - 32px), 350px"
+                      alt={t.name}
+                      style={{ width: '100%', aspectRatio: '4/3', objectFit: 'cover', display: 'block' }} />
                   )}
                   <div style={{ padding: '22px', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
                     <span aria-hidden style={{ fontSize: '40px', lineHeight: 0.6, color: P.accent, fontFamily: 'Georgia, serif' }}>&ldquo;</span>

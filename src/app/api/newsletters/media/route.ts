@@ -4,6 +4,7 @@ import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { canUseNewsletters } from '@/lib/access/newsletters'
 import { columns } from '@/lib/supabase/columns'
 import { MAX_FILE_BYTES_PER_REQUEST } from '@/lib/uploads/limits'
+import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
 import { mensajeArchivoGrande } from '@/lib/uploads/media-upload'
 import type { SubscriptionPlan } from '@/lib/subscriptions'
 
@@ -30,9 +31,6 @@ import type { SubscriptionPlan } from '@/lib/subscriptions'
 // enviar (src/lib/uploads/prepare-image.ts).
 const MAX_MEDIA_BYTES = MAX_FILE_BYTES_PER_REQUEST
 const ALLOWED_MEDIA  = ['image/png', 'image/jpeg', 'image/webp']
-const EXT_BY_TYPE: Record<string, string> = {
-  'image/png': 'png', 'image/webp': 'webp', 'image/jpeg': 'jpg',
-}
 
 const SUBSCRIPTION_COLUMNS = columns('subscriptions', ['plan'])
 
@@ -64,12 +62,27 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ ok: false, error: 'Formato no admitido. Usa PNG, JPG o WebP.' }, { status: 400 })
   }
 
-  const ext  = EXT_BY_TYPE[file.type] ?? 'jpg'
-  const path = `${ctx.tenant_id}/${crypto.randomUUID()}.${ext}`
+  // Toda imagen se guarda en WebP de 1920 px como mucho (src/lib/images/convert.ts),
+  // igual que las fotos de propiedades. Las newsletters no viajan por correo: su
+  // Open Graph sale de /api/img en JPEG, así que WebP no limita a nadie.
+  let webp: Buffer
+  try {
+    webp = await convertImageToWebp(Buffer.from(await file.arrayBuffer()))
+  } catch (err) {
+    console.error(JSON.stringify({ service: 'newsletter-media-webp-convert', error: err instanceof Error ? err.message : 'unknown' }))
+    return NextResponse.json(
+      { ok: false, error: 'No se pudo procesar la imagen. Verifica que el archivo no esté dañado.' },
+      { status: 422 },
+    )
+  }
 
+  const path = `${ctx.tenant_id}/${crypto.randomUUID()}.webp`
+
+  // El Buffer va dentro de un Blob: en Vercel un Buffer como cuerpo se corrompe
+  // (ver src/app/api/properties/media/route.ts).
   const { error } = await db.storage
     .from('newsletter-media')
-    .upload(path, file, { contentType: file.type, upsert: false })
+    .upload(path, webpBlob(webp), { contentType: 'image/webp', upsert: false })
   if (error) {
     return NextResponse.json({ ok: false, error: `No se pudo subir la imagen: ${error.message}` }, { status: 500 })
   }

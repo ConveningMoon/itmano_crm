@@ -7,6 +7,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { parseStudioForm, requireTemplate, validateTemplateChoice, referenceCount, usesAi, MAX_REFERENCES } from '@/lib/studio/recipes'
 import { generateStudioImage, recomposeStudioImage, renderTemplatePiece } from '@/lib/studio/generate'
 import { getStudioImage, STUDIO_BUCKET } from '@/lib/data/studio'
+import { filterUnreferenced } from '@/lib/storage/references'
 import { listTemplates } from '@/lib/data/studio-templates'
 import type { ActionResult, StudioImage } from '@/lib/studio/types'
 
@@ -138,15 +139,44 @@ export async function deleteStudioImage(id: string): Promise<ActionResult<{ id: 
   }
 
   const db = createAdminClient()
-  const paths = [...image.reference_paths, image.background_path, image.rendered_path]
-    .filter((p): p is string => !!p)
-  if (paths.length) await db.storage.from(STUDIO_BUCKET).remove(paths)
-
-  const { error } = await db.from('studio_images').delete().eq('id', id)
+  const { error } = await db.from('studio_images').delete().eq('id', id).eq('tenant_id', image.tenant_id)
   if (error) return { ok: false, error: `No se pudo borrar: ${error.message}` }
+
+  await removeStudioImageObjects(db, image)
 
   revalidatePath('/studio')
   return { ok: true, data: { id } }
+}
+
+/**
+ * Los archivos de una imagen ya borrada de la biblioteca. Best-effort: la fila
+ * ya no existe y un fallo de Storage no puede convertirse en un error en
+ * pantalla; lo que quede lo recoge el reporte de huérfanos.
+ *
+ * Se llama con la fila ya borrada: antes, sus propias rutas la referencian. Un
+ * archivo que algo más sigue mencionando se conserva —p. ej. la imagen final
+ * que una edición eligió de portada y sigue mostrando, publicada incluso—
+ * (src/lib/storage/references.ts).
+ */
+async function removeStudioImageObjects(
+  db: ReturnType<typeof createAdminClient>,
+  image: StudioImage,
+): Promise<void> {
+  try {
+    const paths = [...image.reference_paths, image.background_path, image.rendered_path]
+      .filter((p): p is string => !!p)
+    const removable = await filterUnreferenced(db, STUDIO_BUCKET, paths)
+    if (!removable.length) return
+    const { error } = await db.storage.from(STUDIO_BUCKET).remove(removable)
+    if (error) {
+      console.error(JSON.stringify({ service: 'studio-image-cleanup', tenant_id: image.tenant_id, error: error.message }))
+    }
+  } catch (e) {
+    console.error(JSON.stringify({
+      service: 'studio-image-cleanup', tenant_id: image.tenant_id,
+      error: e instanceof Error ? e.message : 'unknown',
+    }))
+  }
 }
 
 /**

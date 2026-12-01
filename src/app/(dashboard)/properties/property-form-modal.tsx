@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import Link from 'next/link'
 import { unstable_rethrow } from 'next/navigation'
 import { X, Upload, Globe, Sparkles, Trash2, Pencil } from 'lucide-react'
 import type { Property, PropertyType, PropertyStatus } from '@/lib/data/properties'
@@ -15,6 +16,9 @@ import { MAX_FILE_BYTES_PER_REQUEST } from '@/lib/uploads/limits'
 import { mensajeArchivoGrande, postMedia, type UploadResult } from '@/lib/uploads/media-upload'
 import { prepareImageForUpload } from '@/lib/uploads/prepare-image'
 import { checkPropertyConsistency } from '@/lib/properties/consistency'
+import {
+  canRaisePhotoLimit, effectiveGalleryMax, GALLERY_HARD_MAX, photoLimitMessage, trimSelection,
+} from '@/lib/subscriptions/photo-limit'
 import {
   parseEmbedInput, commitEmbedDraft, replaceEmbedDraft, EMBED_PLACEMENTS, MAX_EMBEDS, EMPTY_EMBED_DRAFT,
   PLACEMENT_LABEL, PLACEMENT_HINT, PROVIDER_LABEL,
@@ -46,8 +50,8 @@ function mediaUrlsOf(f: PropertyInput): string[] {
     .filter((u): u is string => typeof u === 'string' && u.length > 0)
 }
 
-// Per-list caps (kept in sync with the Zod schema in actions.ts).
-const MAX_GALLERY = 60
+// Tope de planos (en sync con el Zod de actions.ts). El de la galería depende
+// del plan: ver `galleryMax` y src/lib/subscriptions/photo-limit.ts.
 const MAX_FLOOR_PLANS = 30
 
 const EMPTY_FORM: PropertyInput = {
@@ -113,14 +117,25 @@ interface Props {
   allowDelete:   boolean
   /** Slugs de otras propiedades ya guardadas (decide la purga de carpeta al descartar un alta). */
   existingSlugs: string[]
+  /** Tope de fotos de galería del plan (null = sin tope); la action vuelve a validar. */
+  photoLimit:    number | null
+  /** Sólo el owner ve el enlace para cambiar de plan. */
+  canChangePlan: boolean
   onClose:       () => void
   onDeleted?:    () => void
 }
 
 export function PropertyFormModal({
-  editing, aiInit, initialError, tenants, isSuperAdmin, allowDelete, existingSlugs, onClose, onDeleted,
+  editing, aiInit, initialError, tenants, isSuperAdmin, allowDelete, existingSlugs,
+  photoLimit, canChangePlan, onClose, onDeleted,
 }: Props) {
   const editingId = editing?.id ?? null
+  // Fotos de galería que esta propiedad puede tener: el tope del plan, o lo ya
+  // guardado si era más (se conserva), nunca por encima del techo técnico.
+  const galleryMax = effectiveGalleryMax(photoLimit, editing?.gallery.length ?? 0)
+  // El plan es lo que limita (no el techo técnico): ahí tiene sentido su
+  // mensaje y, si otro plan permite más, el enlace a cambiarlo.
+  const planLimitNotice = photoLimit !== null && galleryMax < GALLERY_HARD_MAX ? photoLimitMessage(photoLimit) : null
 
   const [form, setForm] = useState<PropertyInput>(() => {
     if (editing) return formFromProperty(editing)
@@ -155,6 +170,10 @@ export function PropertyFormModal({
   const [initialUrls] = useState<string[]>(() => editing ? mediaUrlsOf(formFromProperty(editing)) : [])
   const [galleryNames, setGalleryNames] = useState<Set<string>>(new Set())
   const [floorNames, setFloorNames] = useState<Set<string>>(new Set())
+  // Aviso junto a la galería cuando una selección se recortó por el tope.
+  const [galleryNotice, setGalleryNotice] = useState<string | null>(null)
+  const galleryCount = (form.gallery ?? []).length
+  const galleryFull = galleryCount >= galleryMax
   // Slug is auto-derived from name until the user edits it by hand.
   const [slugTouched, setSlugTouched] = useState(() => !!editing || !!aiInit)
   // Fields prefilled by "Crear con IA" — flagged for review until the user edits them.
@@ -305,7 +324,7 @@ export function PropertyFormModal({
     }
 
     // ── Lists: gallery / floor_plans ───────────────────────────────────────────
-    const max = target === 'gallery' ? MAX_GALLERY : MAX_FLOOR_PLANS
+    const max = target === 'gallery' ? galleryMax : MAX_FLOOR_PLANS
     const namesState = target === 'gallery' ? galleryNames : floorNames
     const seen = new Set(namesState)
     const unique: File[] = []
@@ -315,8 +334,9 @@ export function PropertyFormModal({
       seen.add(f.name)
       unique.push(f)
     }
-    const room = Math.max(0, max - (form[target] ?? []).length)
-    const toUpload = unique.slice(0, room)
+    // Se recorta ANTES de subir: nada que no se pueda guardar llega a Storage.
+    const { kept: toUpload, dropped } = trimSelection(unique, max - (form[target] ?? []).length)
+    if (target === 'gallery') setGalleryNotice(null)
 
     const notes: string[] = []
     if (dups.length > 0) {
@@ -324,8 +344,15 @@ export function PropertyFormModal({
         ? `"${dups[0]}" ya está en la lista; no se agregó de nuevo.`
         : `${dups.length} imágenes repetidas se omitieron.`)
     }
-    if (toUpload.length < unique.length) {
-      notes.push(`Máximo ${max} ${target === 'gallery' ? 'imágenes' : 'planos'}.`)
+    if (dropped > 0) {
+      if (target === 'gallery') {
+        const reason = planLimitNotice ?? `Máximo ${max} imágenes.`
+        setGalleryNotice(toUpload.length > 0
+          ? `${reason} Se subirán ${toUpload.length} de las ${unique.length} seleccionadas.`
+          : reason)
+      } else {
+        notes.push(`Máximo ${max} planos.`)
+      }
     }
     if (notes.length > 0) setFormError(notes.join(' '))
     if (toUpload.length === 0) return
@@ -384,6 +411,7 @@ export function PropertyFormModal({
   // deleted from Storage immediately; saved images are reconciled on save.
   function removeFromArray(target: 'gallery' | 'floor_plans', url: string) {
     dropSessionUpload(url)
+    if (target === 'gallery') setGalleryNotice(null)
     setForm(prev => ({ ...prev, [target]: (prev[target] ?? []).filter(u => u !== url) }))
     setDirty(true)
   }
@@ -844,7 +872,12 @@ export function PropertyFormModal({
 
             {/* Gallery */}
             <div style={labelStyle}>
-              <span style={labelTextStyle}>Galería</span>
+              <span style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' }}>
+                <span style={labelTextStyle}>Galería</span>
+                <span style={{ fontSize: '11px', color: galleryFull ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                  {galleryCount} de {galleryMax} fotos
+                </span>
+              </span>
               {(form.gallery ?? []).length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                   {(form.gallery ?? []).map(url => (
@@ -859,13 +892,28 @@ export function PropertyFormModal({
                 </div>
               )}
               <UploadButton
-                label="Agregar imágenes"
+                label={galleryFull ? 'Límite de fotos alcanzado' : 'Agregar imágenes'}
                 busy={uploadingField === 'gallery'}
+                disabled={galleryFull}
                 progress={uploadingField === 'gallery' ? uploadProgress : null}
                 accept="image/*"
                 multiple
                 onFiles={files => uploadFiles(files, 'image', 'gallery')}
               />
+              {(galleryNotice || (galleryFull && planLimitNotice)) && (
+                <div role="status" style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                  {galleryNotice ?? planLimitNotice}
+                  {canChangePlan && planLimitNotice && canRaisePhotoLimit(photoLimit) && (
+                    <>
+                      {' '}
+                      {/* Pestaña nueva: salir del modal perdería lo no guardado. */}
+                      <Link href="/settings?tab=cuenta" target="_blank" rel="noopener noreferrer" style={mediaLinkStyle}>
+                        Cambiar de plan
+                      </Link>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Floor plans */}
@@ -1162,13 +1210,15 @@ export function PropertyFormModal({
 interface UploadButtonProps {
   label:    string
   busy:     boolean
+  /** Deshabilitado sin estar subiendo (p. ej. galería llena). */
+  disabled?: boolean
   progress?: { done: number; total: number } | null
   accept:   string
   multiple?: boolean
   onFiles:  (files: FileList | null) => void
 }
 
-function UploadButton({ label, busy, progress, accept, multiple = false, onFiles }: UploadButtonProps) {
+function UploadButton({ label, busy, disabled = false, progress, accept, multiple = false, onFiles }: UploadButtonProps) {
   const busyLabel = progress && progress.total > 0
     ? `Subiendo ${progress.done}/${progress.total} (${Math.round((progress.done / progress.total) * 100)}%)`
     : 'Subiendo…'
@@ -1179,8 +1229,9 @@ function UploadButton({ label, busy, progress, accept, multiple = false, onFiles
         padding: '7px 14px', fontSize: '12px', fontWeight: 500,
         background: 'var(--bg-elevated)', color: 'var(--text-secondary)',
         border: '1px solid var(--border-subtle)', borderRadius: '8px',
-        cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1,
+        cursor: busy || disabled ? 'default' : 'pointer', opacity: busy || disabled ? 0.6 : 1,
       }}
+      aria-disabled={busy || disabled || undefined}
     >
       <Upload size={13} />
       {busy ? busyLabel : label}
@@ -1188,7 +1239,7 @@ function UploadButton({ label, busy, progress, accept, multiple = false, onFiles
         type="file"
         accept={accept}
         multiple={multiple}
-        disabled={busy}
+        disabled={busy || disabled}
         onChange={e => { onFiles(e.target.files); e.target.value = '' }}
         style={{ display: 'none' }}
       />

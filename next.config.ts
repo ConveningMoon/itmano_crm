@@ -119,6 +119,21 @@ const nextConfig: NextConfig = {
     "/settings": SHARP_NATIVE,
     "/studio": SHARP_NATIVE,
     "/api/properties/media": SHARP_NATIVE,
+    // Ruta de imágenes (fase 4): redimensiona con sharp en cada variante nueva.
+    // La llave es el prefijo y no "/api/img/[bucket]/[...path]": con los
+    // corchetes el glob no casó en el build (los corchetes son una clase de
+    // caracteres) y el check de abajo la marcó sin libvips. Las demás rutas
+    // dinámicas quedan cubiertas igual, por su prefijo ("/properties", "/sources").
+    "/api/img": SHARP_NATIVE,
+    // Fase 4: las subidas de newsletters y de páginas alojadas pasan a WebP
+    // (src/lib/images/convert.ts). sources/actions.ts la carga con import()
+    // dentro de uploadHostedImage, pero el import dinámico también se traza en
+    // cada ruta que importa alguna acción suya: /sources, /sources/[slug] y
+    // /leads/[id] (/properties/[id] ya está arriba).
+    "/api/newsletters/media": SHARP_NATIVE,
+    "/sources": SHARP_NATIVE,
+    "/sources/[slug]": SHARP_NATIVE,
+    "/leads": SHARP_NATIVE,
   },
   experimental: {
     // Sin caché de disco de Turbopack en `next build`. Desde Next 16.3 viene

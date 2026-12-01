@@ -20,6 +20,7 @@ import { ensureNewsletterChannel, ensureNewsletterSequence } from '@/lib/newslet
 import { slugify, uniqueSlug, isUniqueViolation } from '@/lib/newsletters/slug'
 import { deleteOrphanMedia, editionMediaUrls } from '@/lib/newsletters/media'
 import { buildNewsletterIntegrationPrompt } from '@/lib/services/newsletter-integration-prompt'
+import { appOrigin } from '@/lib/images/image-route'
 import { hostedNewsletterUrl } from '@/lib/hosted-page'
 import { getEditionById } from '@/lib/data/newsletters'
 import { resolveEditionAuthor, type EditionAuthor } from '@/lib/newsletters/author'
@@ -879,6 +880,7 @@ async function getNewsletterIntegrationPromptImpl(): Promise<Result<{ prompt: st
     baseUrl:     process.env.NEXT_PUBLIC_APP_URL ?? 'https://app.itmano.com',
     archiveUrl:  g.tenantSlug ? hostedNewsletterUrl(g.tenantSlug) : null,
     supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? '',
+    appOrigin:   appOrigin(),
     // Pública por diseño: es la misma que viaja en cada página del CRM y la que
     // el front del cliente tiene que usar. La service_role no sale de aquí.
     anonKey:     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? '',

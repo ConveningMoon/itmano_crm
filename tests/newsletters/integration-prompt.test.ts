@@ -76,4 +76,23 @@ describe('buildNewsletterIntegrationPrompt', () => {
     expect(p).toContain('todavía no tiene archivo público')
     expect(p).not.toContain('null')
   })
+
+  it('explica cómo servir las imágenes por /api/img con el prefijo exacto', () => {
+    const p = buildNewsletterIntegrationPrompt({ ...BASE, appOrigin: 'https://crm.example.com/' })
+    expect(p).toContain('### Imágenes')
+    // El reemplazo de prefijo, con los valores reales del entorno.
+    expect(p).toContain('https://proyecto.supabase.co/storage/v1/object/public/')
+    expect(p).toContain('https://crm.example.com/api/img/')
+    expect(p).not.toContain('crm.example.com//api')
+    // Los anchos que la ruta acepta sin redirigir y el formato opcional.
+    expect(p).toContain('320, 640, 960, 1280, 1920')
+    expect(p).toContain('&fmt=jpeg')
+    expect(p).toContain('srcset')
+    for (const campo of ['cover_image_url', 'author_avatar_url']) expect(p).toContain(campo)
+  })
+
+  it('sin appOrigin usa el origen de la app del entorno', () => {
+    const p = buildNewsletterIntegrationPrompt(BASE)
+    expect(p).toMatch(/https?:\/\/[^\s']+\/api\/img\//)
+  })
 })

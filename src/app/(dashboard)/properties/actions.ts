@@ -11,6 +11,9 @@ import {
   parseEmbedInput, toPropertyEmbeds, EMBED_PLACEMENTS, MAX_EMBEDS, MAX_EMBED_URL,
 } from '@/lib/services/property-embeds'
 import { assertEntitlement } from '@/lib/subscriptions/entitlements-server'
+import { getPhotoLimit } from '@/lib/subscriptions/photo-limit-server'
+import { allowedGalleryCount, photoLimitMessage } from '@/lib/subscriptions/photo-limit'
+import { columns } from '@/lib/supabase/columns'
 import { hostedTag } from '@/lib/hosted-cache'
 
 // http(s)-only URL, empty string tolerated (normalized to null before insert).
@@ -206,6 +209,27 @@ function expirePublicCatalog(tenantId: string) {
   updateTag(hostedTag.web(tenantId))
 }
 
+// ── Tope de fotos por plan ───────────────────────────────────────────────────
+// Cuenta sólo `gallery`. Permitido = máx(tope del plan, fotos ya guardadas):
+// una propiedad que ya lo superaba conserva sus fotos y sólo se bloquea añadir.
+// Si el guardado no añade por encima de lo guardado no hace falta leer el plan.
+// El `.max(60)` del esquema sigue como techo técnico. Ver
+// src/lib/subscriptions/photo-limit.ts.
+async function assertGalleryWithinPlan(
+  tenantId: string,
+  isSuperAdmin: boolean,
+  galleryCount: number,
+  savedCount: number,
+): Promise<{ ok: false; error: string } | null> {
+  if (galleryCount <= savedCount) return null
+  const limit = await getPhotoLimit(tenantId, isSuperAdmin)
+  const allowed = allowedGalleryCount(limit, savedCount)
+  if (limit === null || allowed === null || galleryCount <= allowed) return null
+  return { ok: false, error: photoLimitMessage(limit) }
+}
+
+const UPDATE_GUARD_COLUMNS = columns('properties', ['tenant_id', 'created_by_user_id', 'published_to_web', 'gallery'])
+
 export async function createProperty(
   input: PropertyInput,
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
@@ -220,6 +244,11 @@ export async function createProperty(
   if (typeof targetTenant !== 'string') return { ok: false, error: targetTenant.error }
 
   const db = createAdminClient()
+
+  const photoDenied = await assertGalleryWithinPlan(
+    targetTenant, ctx.role === 'super_admin', (parsed.data.gallery ?? []).length, 0,
+  )
+  if (photoDenied) return photoDenied
 
   // Una propiedad nueva puede crearse sin publicar sin importar el modo de
   // facturación; el tope (plan y modo degradado) solo se evalúa si nace ya publicada.
@@ -282,11 +311,15 @@ export async function updateProperty(
 
   const db = createAdminClient()
 
-  const { data: existing } = await db
+  // La misma lectura trae la galería guardada (tope de fotos). Fuera del
+  // super_admin, que opera sobre cualquier tenant, se filtra también por el
+  // tenant del contexto: una propiedad ajena ni siquiera se lee.
+  let existingQuery = db
     .from('properties')
-    .select('tenant_id, created_by_user_id, published_to_web')
+    .select(UPDATE_GUARD_COLUMNS)
     .eq('id', id)
-    .maybeSingle()
+  if (ctx.role !== 'super_admin' && ctx.tenant_id) existingQuery = existingQuery.eq('tenant_id', ctx.tenant_id)
+  const { data: existing } = await existingQuery.maybeSingle()
 
   if (!existing) return { ok: false, error: 'Propiedad no encontrada' }
 
@@ -298,6 +331,12 @@ export async function updateProperty(
   })
   if (denial) return denial
 
+  const savedGallery = Array.isArray(existingRow.gallery) ? (existingRow.gallery as unknown[]).length : 0
+  const photoDenied = await assertGalleryWithinPlan(
+    existingRow.tenant_id as string, ctx.role === 'super_admin', (parsed.data.gallery ?? []).length, savedGallery,
+  )
+  if (photoDenied) return photoDenied
+
   // El tope solo se evalúa cuando la propiedad PASA a publicarse en este
   // guardado. Una propiedad que ya estaba publicada y se sigue editando (o que
   // se está despublicando) no debe bloquearse — solo se limita la publicación
@@ -308,6 +347,8 @@ export async function updateProperty(
     if (capDenied) return capDenied
   }
 
+  // Con el tenant de la fila leída (y ya autorizada): también acota al
+  // super_admin, que opera sobre el tenant de la propiedad.
   const { error } = await db
     .from('properties')
     .update({
@@ -315,6 +356,7 @@ export async function updateProperty(
       updated_at: new Date().toISOString(),
     })
     .eq('id', id)
+    .eq('tenant_id', existingRow.tenant_id as string)
 
   if (error) return { ok: false, error: slugError(error.message) }
 
@@ -329,11 +371,14 @@ export async function deleteProperty(
   const ctx = await getCurrentTenantContext()
   const db = createAdminClient()
 
-  const { data: existing } = await db
+  // Como en updateProperty: fuera del super_admin, una propiedad de otro tenant
+  // ni siquiera se lee.
+  let existingQuery = db
     .from('properties')
     .select('tenant_id, created_by_user_id, slug, image_url, gallery, floor_plans, detail_pdf_url')
     .eq('id', id)
-    .maybeSingle()
+  if (ctx.role !== 'super_admin' && ctx.tenant_id) existingQuery = existingQuery.eq('tenant_id', ctx.tenant_id)
+  const { data: existing } = await existingQuery.maybeSingle()
 
   if (!existing) return { ok: false, error: 'Propiedad no encontrada' }
 
@@ -345,7 +390,11 @@ export async function deleteProperty(
   })
   if (denial) return denial
 
-  const { error } = await db.from('properties').delete().eq('id', id)
+  const { error } = await db
+    .from('properties')
+    .delete()
+    .eq('id', id)
+    .eq('tenant_id', existingRow.tenant_id as string)
 
   if (error) return { ok: false, error: error.message }
 

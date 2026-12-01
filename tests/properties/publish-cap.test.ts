@@ -8,6 +8,8 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), updateTag: vi.fn() }))
 vi.mock('@/lib/auth/tenant-context', () => ({ getCurrentTenantContext: vi.fn() }))
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }))
 vi.mock('@/lib/subscriptions/entitlements-server', () => ({ assertEntitlement: vi.fn() }))
+// El tope de fotos tiene su propia suite (photo-cap.test.ts); aquí no limita.
+vi.mock('@/lib/subscriptions/photo-limit-server', () => ({ getPhotoLimit: vi.fn(async () => null) }))
 vi.mock('@/lib/services/ai-limit', () => ({ assertAiWithinLimit: vi.fn(async () => null) }))
 vi.mock('@/lib/services/ai-usage', () => ({ recordAiUsage: vi.fn() }))
 const anthropicCtor = vi.fn()

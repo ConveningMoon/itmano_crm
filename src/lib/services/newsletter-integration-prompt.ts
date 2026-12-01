@@ -9,6 +9,8 @@
 // Puro y sin dependencias de servidor: entra data, sale texto. Así se puede
 // probar el contrato sin levantar nada.
 
+import { appOrigin as defaultAppOrigin, IMAGE_ROUTE_WIDTHS } from '@/lib/images/image-route'
+
 export interface NewsletterIntegrationInput {
   tenantName:   string
   /** El tenant, para filtrar la lectura pública por `tenant_id` en vez de por canal. */
@@ -21,6 +23,11 @@ export interface NewsletterIntegrationInput {
   archiveUrl:   string | null
   /** URL del proyecto Supabase, para leer las ediciones publicadas. */
   supabaseUrl:  string
+  /**
+   * Origen de la app que sirve `/api/img` (ver src/lib/images/image-route.ts).
+   * Por defecto `appOrigin()`, que se resuelve en el servidor.
+   */
+  appOrigin?:   string
   /** Clave anónima (pública por diseño: viaja en cada página del CRM). */
   anonKey:      string
   /** true si la newsletter tiene una secuencia de seguimiento vinculada. */
@@ -48,6 +55,9 @@ export const PUBLIC_EDITION_COLUMNS = [
 export function buildNewsletterIntegrationPrompt(input: NewsletterIntegrationInput): string {
   const fence = '```'
   const columnas = PUBLIC_EDITION_COLUMNS.join(',')
+  const storagePrefix = `${input.supabaseUrl.replace(/\/+$/, '')}/storage/v1/object/public/`
+  const imgPrefix = `${(input.appOrigin ?? defaultAppOrigin()).replace(/\/+$/, '')}/api/img/`
+  const anchos = IMAGE_ROUTE_WIDTHS.join(', ')
 
   const lines: string[] = [
     `Estoy conectando la web de ${input.tenantName} con el sistema de newsletters`,
@@ -201,6 +211,53 @@ export function buildNewsletterIntegrationPrompt(input: NewsletterIntegrationInp
     'ahora; el día que un agente declare su cargo, empezará a poblarse sin que',
     'cambies tu lado.',
     '',
+    '### Imágenes: sírvelas por ITMANO, no directo de Storage',
+    '`cover_image_url`, `author_avatar_url` y la `url` de los bloques `image` de',
+    '`content` apuntan al ORIGINAL en Supabase Storage: una foto de hasta 1920 px',
+    'que cada visitante descargaría entera, aunque la pintes en una tarjeta de 300.',
+    'Para mostrarlas, cambia el prefijo',
+    '',
+    `  ${storagePrefix}`,
+    '',
+    'por',
+    '',
+    `  ${imgPrefix}`,
+    '',
+    'y añade el ancho al que la vas a pintar: `?w=<ancho>`. Esa ruta devuelve una',
+    'copia WebP redimensionada y cacheada en el CDN de ITMANO: la primera visita la',
+    'genera y las siguientes la sirven sin volver a Supabase.',
+    '',
+    `  · Anchos permitidos: ${anchos}. Cualquier otro valor (o un parámetro`,
+    '    extra) responde con una redirección `308` a la URL correcta: funciona, pero',
+    '    cuesta un viaje más. Pide directamente uno de la lista.',
+    '  · `&fmt=jpeg` (opcional, siempre DESPUÉS de `w`) devuelve JPEG en vez de',
+    '    WebP. Úsalo sólo donde WebP no se ve: la `og:image` de tus páginas o un',
+    '    correo. En la web, sin él.',
+    '  · Para el avatar de la firma basta `w=320`; para una portada, usa `srcset`',
+    '    y deja que el navegador elija.',
+    '  · Una URL que no empiece por ese prefijo (una imagen externa, un marcador',
+    '    estático) úsala tal cual: no la reescribas.',
+    '  · La URL original sigue funcionando. Esto no cambia qué imagen ves, sólo',
+    '    cuánto pesa.',
+    '',
+    `${fence}js`,
+    `const STORAGE = '${storagePrefix}'`,
+    `const IMG = '${imgPrefix}'`,
+    '',
+    'function img(url, w = 1280, jpeg = false) {',
+    '  if (!url || !url.startsWith(STORAGE)) return url',
+    "  return IMG + url.slice(STORAGE.length) + '?w=' + w + (jpeg ? '&fmt=jpeg' : '')",
+    '}',
+    '',
+    '// Portada responsive',
+    "const srcset = [320, 640, 960, 1280].map((w) => `${img(cover_image_url, w)} ${w}w`).join(', ')",
+    '// <img src={img(cover_image_url, 960)} srcset={srcset}',
+    '//      sizes="(max-width: 768px) 100vw, 720px" alt={title}>',
+    '',
+    '// og:image',
+    'img(cover_image_url, 1280, true)',
+    fence,
+    '',
     '### `translation_group_id`: ediciones traducidas',
     'Las traducciones de una misma edición comparten este uuid, una fila por',
     'idioma (`language`). Puede venir vacío — significa que esa edición no tiene',
@@ -286,6 +343,8 @@ export function buildNewsletterIntegrationPrompt(input: NewsletterIntegrationInp
     '',
     '## 5) Errores que dan problemas',
     '  · `select=*` en la lectura → 401. Columnas explícitas siempre.',
+    '  · Pintar `cover_image_url` tal cual en un listado → cada visitante descarga',
+    '    los originales. Pásalas por `/api/img` (ver "Imágenes").',
     '  · Omitir `consent_text` → la suscripción se rechaza.',
     '  · Rellenar el honeypot `website` desde el código → el envío se descarta.',
     '  · Usar la clave `service_role` en el navegador → NUNCA. La anónima es la que',

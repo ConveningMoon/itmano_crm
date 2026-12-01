@@ -48,3 +48,24 @@ export function TelegramBotSkeleton() {
     </div>
   )
 }
+
+// Archivos huérfanos: tarjeta de totales por bucket y la tabla de archivos.
+export function StorageOrphansSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Cargando archivos huérfanos" className="settings-stack">
+      <div className="settings-card settings-stack settings-stack-tight">
+        <div className="settings-inline" style={{ justifyContent: 'space-between' }}>
+          <Skeleton w="160px" h={15} r={4} />
+          <Skeleton w="190px" h={30} r={8} />
+        </div>
+        {[...Array(3)].map((_, j) => (
+          <div key={j} className="settings-inline" style={{ justifyContent: 'space-between' }}>
+            <Skeleton w="120px" h={12} r={3} />
+            <Skeleton w="90px" h={12} r={3} />
+          </div>
+        ))}
+      </div>
+      <ListCardSkeleton rows={4} />
+    </div>
+  )
+}

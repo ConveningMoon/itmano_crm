@@ -11,12 +11,15 @@ import {
 } from '@/lib/data/business-profile'
 import { findAuthUserByEmail, normalizeEmail } from '@/lib/auth/admin-users'
 import { detectCutout } from '@/lib/studio/agent-photo'
+import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
 import { SUPPORTED_LANGUAGE_CODES } from '@/lib/config'
 import { PLANS } from '@/lib/plans'
 import { assertEntitlement } from '@/lib/subscriptions/entitlements-server'
 import { scheduleItemsReconcile } from '@/lib/paddle/manage'
 import { normalizeLocalPart } from '@/lib/email/sender-address'
 import { canRequestPlanChange, REQUEST_BLOCKED_MESSAGE } from '@/lib/subscriptions/request-guard'
+import { columns } from '@/lib/supabase/columns'
+import { filterUnreferenced } from '@/lib/storage/references'
 
 const LANGUAGE_ENUM = SUPPORTED_LANGUAGE_CODES as [string, ...string[]]
 
@@ -847,6 +850,8 @@ export async function setAgentAsOwner(
 // agente al agente-owner, borra su login y su registro. leads.agent_id es
 // RESTRICT, así que la reasignación DEBE ocurrir antes del delete. Doble
 // verificación en la UI. Gate: owner/super_admin + plan Partner (multiLogin).
+const DELETE_AGENT_COLUMNS = columns('agents', ['id', 'user_id', 'active', 'cover_photo_url'])
+
 export async function deleteAgent(
   agentId: string,
 ): Promise<{ ok: true; reassignedTo: string } | { ok: false; error: string }> {
@@ -870,9 +875,9 @@ export async function deleteAgent(
   }
 
   const { data: agent } = await supabase
-    .from('agents').select('id, user_id, active').eq('id', agentId).eq('tenant_id', tenantId).maybeSingle()
+    .from('agents').select(DELETE_AGENT_COLUMNS).eq('id', agentId).eq('tenant_id', tenantId).maybeSingle()
   if (!agent) return { ok: false, error: 'Agente no encontrado' }
-  const a = agent as { id: string; user_id: string | null; active: boolean }
+  const a = agent as unknown as { id: string; user_id: string | null; active: boolean; cover_photo_url: string | null }
 
   // No eliminar al propietario.
   if (a.user_id) {
@@ -930,6 +935,10 @@ export async function deleteAgent(
   const { error: delAgentErr } = await supabase.from('agents').delete().eq('id', agentId).eq('tenant_id', tenantId)
   if (delAgentErr) return { ok: false, error: delAgentErr.message }
 
+  // Su foto de portada ya no la muestra nadie… salvo una edición que la copió
+  // en su firma. Best-effort: el agente ya está borrado.
+  await removeOldCoverObject(supabase, tenantId, a.cover_photo_url)
+
   revalidatePath('/settings')
   revalidatePath('/leads')
   revalidatePath('/dashboard')
@@ -967,14 +976,48 @@ export async function saveBusinessProfile(
 // que hace verificable a la newsletter por construcción, no por instrucción.
 //
 // ─── Portada del agente (bucket tenant-assets) ────────────────────────────────
-// Ruta: <tenant_id>/agents/<agent_id>/cover-<uuid>.<ext>. La sube el propio
-// agente (requireSelfOrManager), igual que su descripción: es su foto.
+// Ruta: <tenant_id>/agents/<agent_id>/cover-<uuid>.webp. La sube el propio
+// agente (requireSelfOrManager), igual que su descripción: es su foto. Se
+// guarda en WebP de 1920 px como mucho (src/lib/images/convert.ts), con el
+// canal alfa intacto para los recortes; no va en correos.
 //
 // Se guarda si el archivo traía transparencia real para no reanalizarlo en cada
 // render — el Estudio decide con eso entre usarla recortada o dentro de un
 // círculo. Reusa LOGO_BUCKET y removeOldLogoObject: es el mismo bucket.
 
 const MAX_COVER_BYTES = 4 * 1024 * 1024 // 4 MB
+const COVER_COLUMNS   = columns('agents', ['id', 'cover_photo_url'])
+
+// Borra la portada anterior de un agente (best-effort — nunca falla la action).
+// Se llama DESPUÉS de borrar o actualizar la fila del agente: mientras la fila
+// apunta a la portada, el archivo cuenta como referenciado. Si algo más la
+// sigue mencionando —una edición de newsletter la copia en `author_avatar_url`
+// al firmar— el archivo se conserva (src/lib/storage/references.ts). La guarda
+// va aquí y no en removeOldLogoObject, que también limpia el logo del tenant.
+async function removeOldCoverObject(
+  supabase: ReturnType<typeof createAdminClient>,
+  tenantId: string,
+  oldUrl: string | null | undefined,
+): Promise<void> {
+  const path = logoPathFromPublicUrl(oldUrl)
+  if (!path) return
+  try {
+    const removable = await filterUnreferenced(supabase, LOGO_BUCKET, [path])
+    if (removable.length === 0) return
+    const { error } = await supabase.storage.from(LOGO_BUCKET).remove(removable)
+    if (error) {
+      console.error(JSON.stringify({
+        service: 'agent-cover-cleanup', tenant_id: tenantId, path, error: error.message,
+      }))
+    }
+  } catch (e) {
+    console.error(JSON.stringify({
+      service: 'agent-cover-cleanup', tenant_id: tenantId,
+      error: e instanceof Error ? e.message : 'unknown',
+    }))
+  }
+}
+
 const COVER_EXT_BY_TYPE: Record<string, string> = {
   'image/png':  'png',
   'image/jpeg': 'jpg',
@@ -1002,19 +1045,27 @@ export async function updateAgentCoverPhoto(
   const supabase = createAdminClient()
   const { data: agent } = await supabase
     .from('agents')
-    .select('id, cover_photo_url')
+    .select(COVER_COLUMNS)
     .eq('id', agentId)
     .eq('tenant_id', tenantId)
     .maybeSingle()
   if (!agent) return { ok: false, error: 'El agente no existe.' }
 
   const bytes  = Buffer.from(await file.arrayBuffer())
+  // El recorte se detecta sobre el archivo original, antes de recomprimir: la
+  // conversión con pérdida no debe decidir si la foto traía transparencia.
   const cutout = await detectCutout(bytes)
-  const path   = `${tenantId}/agents/${agentId}/cover-${crypto.randomUUID()}.${COVER_EXT_BY_TYPE[file.type]}`
+  let webp: Buffer
+  try {
+    webp = await convertImageToWebp(bytes)
+  } catch {
+    return { ok: false, error: 'No se pudo procesar la foto. Verifica que el archivo no esté dañado.' }
+  }
+  const path = `${tenantId}/agents/${agentId}/cover-${crypto.randomUUID()}.webp`
 
   const { error: uploadErr } = await supabase.storage
     .from(LOGO_BUCKET)
-    .upload(path, bytes, { contentType: file.type, upsert: false })
+    .upload(path, webpBlob(webp), { contentType: 'image/webp', upsert: false })
   if (uploadErr) return { ok: false, error: uploadErr.message }
 
   const { data: pub } = supabase.storage.from(LOGO_BUCKET).getPublicUrl(path)
@@ -1030,7 +1081,7 @@ export async function updateAgentCoverPhoto(
     return { ok: false, error: updateErr.message }
   }
 
-  await removeOldLogoObject(supabase, (agent as { cover_photo_url: string | null }).cover_photo_url)
+  await removeOldCoverObject(supabase, tenantId, (agent as unknown as { cover_photo_url: string | null }).cover_photo_url)
 
   revalidatePath('/settings')
   return { ok: true, url: pub.publicUrl, cutout }
@@ -1049,7 +1100,7 @@ export async function removeAgentCoverPhoto(
   const supabase = createAdminClient()
   const { data: agent } = await supabase
     .from('agents')
-    .select('cover_photo_url')
+    .select(COVER_COLUMNS)
     .eq('id', agentId)
     .eq('tenant_id', tenantId)
     .maybeSingle()
@@ -1061,7 +1112,7 @@ export async function removeAgentCoverPhoto(
     .eq('tenant_id', tenantId)
   if (error) return { ok: false, error: error.message }
 
-  await removeOldLogoObject(supabase, (agent as { cover_photo_url: string | null } | null)?.cover_photo_url ?? null)
+  await removeOldCoverObject(supabase, tenantId, (agent as unknown as { cover_photo_url: string | null } | null)?.cover_photo_url)
 
   revalidatePath('/settings')
   return { ok: true }

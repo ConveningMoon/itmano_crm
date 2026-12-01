@@ -7,6 +7,7 @@ import { getTenantRow } from '@/lib/data/tenants'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { requireTenantContext } from '@/lib/auth/tenant-context'
 import { getPropertyById } from '@/lib/data/properties'
+import { getPhotoLimit } from '@/lib/subscriptions/photo-limit-server'
 import { PropertyPageOptions } from './property-page-options'
 import { PropertyDetailTabs } from './property-detail-tabs'
 import { EditPropertyButton } from './edit-property-button'
@@ -44,8 +45,10 @@ async function PropertyContent({
   // que leer el tenant del contexto en paralelo no espera nada ni filtra de más.
   // Los datos del tab Open house viajan en la misma ola: dependen sólo del id
   // de la propiedad y del tenant del contexto, no de la fila de la propiedad.
+  // El tope de fotos del formulario de edición también: una fila de
+  // suscripción memoizada por request.
   const tenantId = ctx.tenant_id
-  const [p, tenantRow, openHouses, tags, sender, lastTimezone, agents] = await Promise.all([
+  const [p, tenantRow, openHouses, tags, sender, lastTimezone, agents, photoLimit] = await Promise.all([
     getPropertyById(id, tenantId),
     // Misma fila (y mismo round-trip) que el shell: ver getTenantRow.
     tenantId ? getTenantRow(tenantId) : Promise.resolve(null),
@@ -54,6 +57,7 @@ async function PropertyContent({
     tenantId ? resolveOpenHouseSender(createAdminClient(), tenantId) : Promise.resolve({ ok: false as const, error: 'Selecciona un equipo.' }),
     tenantId ? lastOpenHouseTimezone(tenantId) : Promise.resolve(null),
     tenantId ? listSenderAgents(tenantId) : Promise.resolve([]),
+    tenantId ? getPhotoLimit(tenantId, ctx.role === 'super_admin') : Promise.resolve(null),
   ])
   if (!p) notFound()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -217,7 +221,12 @@ async function PropertyContent({
         </div>
         {canEdit && (
           <div className="page-actions">
-            <EditPropertyButton property={p} allowDelete={canEdit} />
+            <EditPropertyButton
+              property={p}
+              allowDelete={canEdit}
+              photoLimit={photoLimit}
+              canChangePlan={ctx.role === 'agent_owner'}
+            />
           </div>
         )}
       </div>

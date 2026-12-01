@@ -29,8 +29,8 @@ cerrar la fase 8, actualiza esa sección de `product.md`.
 | 1 | Seguridad y limpieza rápida | [fase-01-seguridad-limpieza.md](fase-01-seguridad-limpieza.md) | — | ✅ mergeada con el PR #311 (2026-11-20) |
 | 2 | Panel de operación y alertas | [fase-02-panel-operacion.md](fase-02-panel-operacion.md) | 1 | 🟨 2A mergeada con el PR #311 (2026-11-20); falta anotar los datos de proveedores y la 2B |
 | 3 | Correo: Magic Links, cuotas de Resend y crons | [fase-03-correo-auth-crons.md](fase-03-correo-auth-crons.md) | 2 (tabla de métricas) | 🟨 código mergeado (PR #311, 2026-11-20); hook probado en sandbox (2026-11-30); faltan pasar producción al hook, cron-job.org, Inbound y D8 |
-| 4 | Storage: optimización y limpieza | [fase-04-storage.md](fase-04-storage.md) | — (paralela a 2-3) | ⬜ pendiente |
-| 5 | Cobros con Paddle Live | [fase-05-cobros-paddle.md](fase-05-cobros-paddle.md) | 1 | 🟨 código hecho en `feat/saas-fase-05-paddle` (2026-11-20); faltan el catálogo y las variables en Paddle sandbox y Live, la prueba de punta a punta y el primer cobro real |
+| 4 | Storage: optimización y limpieza | [fase-04-storage.md](fase-04-storage.md) | — (paralela a 2-3) | 🟨 en `feat/saas-fase-04-storage` (2026-12-01) |
+| 5 | Cobros con Paddle Live | [fase-05-cobros-paddle.md](fase-05-cobros-paddle.md) | 1 | 🟨 código mergeado (PR #313 y #314); faltan el catálogo y las variables en Paddle sandbox y Live, la prueba de punta a punta y el primer cobro real |
 | 6 | Límites del plan en código | [fase-06-limites-plan.md](fase-06-limites-plan.md) | 5 | ✅ mergeada con el PR #317 (2026-11-28) |
 | 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | ✅ mergeada con los PR #319 y #320 (2026-11-30); webhook registrado y prueba de punta a punta hecha en sandbox |
 | 8 | Alta y onboarding autoservicio | [fase-08-alta-autoservicio.md](fase-08-alta-autoservicio.md) | 3, 5, 6, 7 | ⬜ pendiente |
@@ -162,3 +162,10 @@ Anota aquí, con fecha, lo que una fase descubrió y cambia a otra.
   `EMAIL_TEST_ALLOWLIST`. Supabase aplica igual su tope de correos de Auth por
   hora: con el valor por defecto (2/h) unos pocos intentos fallidos bloquean el
   login; en sandbox se subió en Authentication → Rate Limits.
+- 2026-12-01 — Fase 4: las fotos se pueden servir por `/api/img/<bucket>/<ruta>?w=`
+  (anchos 320–1920, `fmt=jpeg` para correos y Open Graph). Toda página, correo
+  o prompt nuevo que muestre imágenes de Storage debe usar `imageRouteUrl()`,
+  no la URL de Supabase. Todo borrado nuevo de archivos debe pasar por
+  `filterUnreferenced()` (`src/lib/storage/references.ts`). Las rutas que usan
+  sharp se declaran en `outputFileTracingIncludes` por prefijo: una llave con
+  corchetes (`/leads/[id]`) no casa y el check del build la rechaza.

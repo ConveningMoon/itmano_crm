@@ -9,6 +9,7 @@ import { resolveBackground } from '@/lib/studio/background'
 import { finishFreeImage } from '@/lib/studio/finish-free-image'
 import { parseStudioForm } from '@/lib/studio/recipes'
 import { CANVAS } from '@/lib/studio/canvas'
+import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
 import type { TenantContext } from '@/lib/auth/tenant-context'
 
 // Portada de una edición, generada con el mismo pipeline "sin plantilla" que
@@ -129,11 +130,15 @@ export async function generateCover(args: {
     const { width, height } = CANVAS[COVER_ASPECT]
     const png = await finishFreeImage({ background: bg.buffer, accent: brand.primary_color, width, height })
 
-    const path = `${ctx.tenant_id}/${crypto.randomUUID()}.png`
+    // Se guarda en WebP como el resto de imágenes de newsletters
+    // (src/lib/images/convert.ts): un PNG de la portada pesaba varias veces más.
+    const webp = await convertImageToWebp(png)
+
+    const path = `${ctx.tenant_id}/${crypto.randomUUID()}.webp`
     const db = createAdminClient()
     const { error } = await db.storage
       .from('newsletter-media')
-      .upload(path, new Blob([new Uint8Array(png)], { type: 'image/png' }), { contentType: 'image/png', upsert: false })
+      .upload(path, webpBlob(webp), { contentType: 'image/webp', upsert: false })
     if (error) return { ok: false, error: `No se pudo subir la portada: ${error.message}` }
 
     const { data } = db.storage.from('newsletter-media').getPublicUrl(path)

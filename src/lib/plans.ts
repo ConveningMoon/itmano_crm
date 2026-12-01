@@ -57,6 +57,14 @@ export interface PlanLimits {
    * Números redondeados hacia abajo para nunca prometer de más.
    */
   aiTokensLabel: string
+  /**
+   * Fotos de galería por propiedad (sólo `gallery`; la portada, los planos y
+   * el PDF no cuentan). null = sin tope del plan; el techo técnico de 60 del
+   * formulario y de la Server Action sigue aplicando. La regla completa
+   * (cortesía, super_admin, propiedades que ya lo superan) vive en
+   * `src/lib/subscriptions/photo-limit.ts`.
+   */
+  maxPhotosPerProperty: number | null
 }
 
 export interface PlanFeatures {
@@ -155,6 +163,7 @@ export const PLANS: Record<SubscriptionPlan, PlanDefinition> = {
       aiBudgetUsd: 12,
       aiCoreReserveUsd: 2,
       aiTokensLabel: '2.4M tokens',
+      maxPhotosPerProperty: 25,
     },
     features: {
       aiEmailDrafting: true,
@@ -188,6 +197,7 @@ export const PLANS: Record<SubscriptionPlan, PlanDefinition> = {
       aiBudgetUsd: 30,
       aiCoreReserveUsd: 6,
       aiTokensLabel: '6M tokens',
+      maxPhotosPerProperty: 25,
     },
     features: {
       aiEmailDrafting: true,
@@ -222,6 +232,7 @@ export const PLANS: Record<SubscriptionPlan, PlanDefinition> = {
       aiBudgetUsd: 75,
       aiCoreReserveUsd: 15,
       aiTokensLabel: '15M tokens',
+      maxPhotosPerProperty: 40,
     },
     features: {
       aiEmailDrafting: true,

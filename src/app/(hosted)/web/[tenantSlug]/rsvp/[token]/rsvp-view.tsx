@@ -3,10 +3,12 @@
 import { useState, useTransition } from 'react'
 import { CalendarDays, CalendarPlus, Check, Clock, ExternalLink, Info, MapPin, Minus, Plus, XCircle } from 'lucide-react'
 import { respondToOpenHouse } from './actions'
+import { imageRouteSrcSet, imageRouteUrl } from '@/lib/images/image-route'
 
 // Vista de la página de RSVP de un open house. Recibe todo resuelto del
 // servidor (textos, fecha en la zona del lugar, enlaces): aquí sólo se pinta y
 // se responde. La marca es la del tenant — color, logo y nombre—, no la de ITMANO.
+// Las fotos de Storage salen por /api/img al ancho que se pintan (image-route.ts).
 
 export interface RsvpViewModel {
   token:     string
@@ -138,14 +140,14 @@ export function RsvpView({ model }: { model: RsvpViewModel }) {
       <header style={{ position: 'relative', height: hero ? 'clamp(260px, 46vh, 420px)' : '200px', background: hero ? '#222' : accent, overflow: 'hidden' }}>
         {hero && (
           /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={hero} alt={model.property.title} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
+          <img src={imageRouteUrl(hero, 1280) ?? undefined} srcSet={imageRouteSrcSet(hero, [640, 960, 1280, 1920])} sizes="100vw" alt={model.property.title} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
         )}
         <div aria-hidden style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0) 35%, rgba(0,0,0,0.55) 100%)' }} />
         <div style={{ position: 'absolute', top: 16, left: 16, right: 16, display: 'flex', justifyContent: 'center' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', padding: '8px 16px', borderRadius: '999px', background: 'rgba(255,255,255,0.92)', backdropFilter: 'blur(6px)' }}>
             {model.brand.logoUrl
               /* eslint-disable-next-line @next/next/no-img-element */
-              ? <img src={model.brand.logoUrl} alt={model.brand.name} style={{ height: '26px', width: 'auto', display: 'block' }} />
+              ? <img src={imageRouteUrl(model.brand.logoUrl, 320) ?? undefined} alt={model.brand.name} style={{ height: '26px', width: 'auto', display: 'block' }} />
               : <span style={{ fontSize: '14px', fontWeight: 700 }}>{model.brand.name}</span>}
           </span>
         </div>
@@ -181,7 +183,7 @@ export function RsvpView({ model }: { model: RsvpViewModel }) {
               <div style={{ display: 'grid', gridTemplateColumns: `repeat(${thumbs.length}, 1fr)`, gap: '8px', marginTop: '12px' }}>
                 {thumbs.map(src => (
                   /* eslint-disable-next-line @next/next/no-img-element */
-                  <img key={src} src={src} alt="" style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', borderRadius: '12px', display: 'block' }} />
+                  <img key={src} src={imageRouteUrl(src, 320) ?? undefined} srcSet={imageRouteSrcSet(src, [320, 640])} sizes="(max-width: 560px) 45vw, 230px" alt="" style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', borderRadius: '12px', display: 'block' }} />
                 ))}
               </div>
             )}

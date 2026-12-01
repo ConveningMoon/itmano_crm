@@ -7,6 +7,7 @@ import { buildOpenHouseMergeVars, formatOpenHouseDate, formatOpenHouseTime, goog
 import { mapsUrl, renderOpenHouseEmail } from '@/lib/open-houses/email-template'
 import { appBaseUrl, openHouseIcsUrl, openHouseRsvpUrl, propertyPublicUrl } from '@/lib/open-houses/urls'
 import type { OpenHouseEmailKind } from '@/lib/open-houses/model'
+import { imageRouteUrl, type ImageRouteUrlOptions } from '@/lib/images/image-route'
 
 // Contexto compartido de un correo de open house: todo lo que es igual para
 // todos los destinatarios (la casa, sus fotos, la marca, el remitente elegido,
@@ -47,6 +48,21 @@ export function propertyEmailImages(imageUrl: string | null, gallery: string[] |
     .filter((u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u))
     .filter((u, i, all) => all.indexOf(u) === i)
     .slice(0, 3)
+}
+
+/**
+ * Las fotos tal como van en el correo: por /api/img, absolutas, a 640 px y en
+ * JPEG. El original es un WebP de hasta 1920 px que Outlook no muestra y que
+ * cada destinatario descargaría de Supabase; la copia sale del CDN. 640 cubre
+ * la portada (600 px de ancho) y las miniaturas (297 px) a 2x. Una URL que no
+ * es de Storage queda igual. El logo NO pasa por aquí: puede ser SVG o PNG con
+ * transparencia y se manda tal cual.
+ */
+export function openHouseEmailImageUrls(
+  images: string[],
+  opts: Pick<ImageRouteUrlOptions, 'origin' | 'supabaseUrl'> = {},
+): string[] {
+  return images.map(url => imageRouteUrl(url, 640, { ...opts, absolute: true, format: 'jpeg' }) ?? url)
 }
 
 export async function loadOpenHouseEmailContext(
@@ -140,7 +156,7 @@ export function renderOpenHouseEmailForLead(
     signature:      args.agent.signature,
     unsubscribeUrl: args.unsubscribeUrl,
     brand:          { name: brand.name, logoUrl: brand.logoUrl, accent: brand.accent },
-    property:       { title: property.title, address: property.address, images: property.images },
+    property:       { title: property.title, address: property.address, images: openHouseEmailImageUrls(property.images) },
     event: {
       date:  formatOpenHouseDate(oh.startsAt, oh.timezone, args.language),
       time:  formatOpenHouseTime(oh.startsAt, oh.endsAt, oh.timezone, args.language),

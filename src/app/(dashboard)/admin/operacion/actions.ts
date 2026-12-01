@@ -6,6 +6,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { setTelegramWebhook } from '@/lib/services/telegram'
 import { webhookRegistration } from '@/lib/telegram/webhook-guard'
+import { fetchStorageOrphanRows, type StorageOrphanRow } from '@/lib/data/storage-orphans'
 
 // Edición de provider_settings (migración platform_ops): lo que ITMANO contrata
 // y el sistema no puede leer de cada proveedor. Sólo super_admin.
@@ -106,4 +107,97 @@ export async function registerTelegramWebhook(): Promise<{ ok: true } | { ok: fa
 
   revalidatePath('/admin/operacion')
   return { ok: true }
+}
+
+// ─── Archivos huérfanos de Storage (spec fase 4, §4) ─────────────────────────
+//
+// Borra lo que el super_admin revisó en el panel (storage_orphans) y que sigue
+// huérfano ahora mismo: entre la detección y el clic alguien pudo volver a usar
+// un archivo. Cada lote de 100 nombres revisados se recomprueba en la base con
+// storage_objects_still_orphaned (mismo criterio que find_storage_orphans) y
+// sólo se borra lo que esa función devuelve. Recomprobar sólo lo revisado evita
+// recalcular todos los huérfanos, cuya respuesta PostgREST corta en max_rows.
+
+const ORPHAN_BATCH = 100
+const ORPHAN_MIN_AGE = '7 days'
+
+export type DeleteStorageOrphansResult =
+  | { ok: true; deleted: number; bytes: number; failed: number; skipped: number }
+  | { ok: false; error: string }
+
+export async function deleteStorageOrphans(): Promise<DeleteStorageOrphansResult> {
+  const ctx = await getCurrentTenantContext()
+  if (ctx.role !== 'super_admin') return { ok: false, error: 'Solo un administrador de ITMANO puede borrar archivos huérfanos.' }
+
+  const db = createAdminClient()
+
+  let reviewed: StorageOrphanRow[]
+  try {
+    reviewed = await fetchStorageOrphanRows(db)
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+
+  const byBucket = new Map<string, StorageOrphanRow[]>()
+  for (const r of reviewed) {
+    const list = byBucket.get(r.bucket) ?? []
+    list.push(r)
+    byBucket.set(r.bucket, list)
+  }
+
+  // Por bucket y en lotes de 100: (a) recomprobar, (b) borrar lo que sigue
+  // huérfano y (c) quitar sus filas. Un lote que falla se anota y se sigue con
+  // el siguiente; si la recomprobación falla, ese lote no se borra.
+  let deleted = 0
+  let bytes = 0
+  let failed = 0
+  let skipped = 0
+  const errors: string[] = []
+  for (const [bucket, rows] of byBucket) {
+    for (let i = 0; i < rows.length; i += ORPHAN_BATCH) {
+      const batch = rows.slice(i, i + ORPHAN_BATCH)
+
+      const live = await db.rpc('storage_objects_still_orphaned', {
+        p_bucket: bucket,
+        p_names: batch.map(r => r.name),
+        min_age: ORPHAN_MIN_AGE,
+      })
+      if (live.error) {
+        failed += batch.length
+        errors.push(`storage_objects_still_orphaned ${bucket}: ${live.error.message}`)
+        continue
+      }
+      const stillOrphaned = new Set(live.data ?? [])
+      const toRemove = batch.filter(r => stillOrphaned.has(r.name))
+      skipped += batch.length - toRemove.length
+      if (toRemove.length === 0) continue
+
+      const { data, error } = await db.storage.from(bucket).remove(toRemove.map(r => r.name))
+      if (error) {
+        failed += toRemove.length
+        errors.push(`${bucket}: ${error.message}`)
+        continue
+      }
+      // Storage devuelve los objetos que borró: lo que no vuelve no se dio por borrado.
+      const removedNames = new Set((data ?? []).map(o => o.name))
+      const removed = toRemove.filter(r => removedNames.has(r.name))
+      failed += toRemove.length - removed.length
+      deleted += removed.length
+      bytes += removed.reduce((sum, r) => sum + r.sizeBytes, 0)
+      if (removed.length === 0) continue
+
+      const { error: rowsError } = await db
+        .from('storage_orphans')
+        .delete()
+        .eq('bucket_id', bucket)
+        .in('name', removed.map(r => r.name))
+      // El objeto ya no existe; la fila sobrante la reemplaza la próxima detección.
+      if (rowsError) errors.push(`storage_orphans ${bucket}: ${rowsError.message}`)
+    }
+  }
+
+  console.info(JSON.stringify({ service: 'storage-orphans', action: 'delete', deleted, bytes, failed, skipped, errors }))
+
+  revalidatePath('/admin/operacion')
+  return { ok: true, deleted, bytes, failed, skipped }
 }
