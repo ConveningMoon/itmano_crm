@@ -36,8 +36,12 @@ de Supabase antes y después de esta fase y añadirlo a `provider_settings`.
 
 ## Tareas
 
-- [ ] **Medir egress** actual en Supabase → Usage y anotarlo en el Registro
-      del README (paso de Dylan).
+- [x] **Medir egress** (2026-12-01, captura de Supabase → Usage de
+      producción, 15–30 nov, lectura aproximada de la gráfica): egress sin
+      caché ~195 MB en 16 días (~12 MB/día, ~0,4 GB/mes; pico de ~31 MB el
+      29 nov), más ~75 MB de egress cacheado en el mismo periodo. Es < 10 % de
+      los 5 GB/mes de Free: hoy el egress no es el límite. Línea base para
+      comparar cuando la web de A&J pase a `/api/img`.
 - [x] **Huérfanos** (2026-12-01): `find_storage_orphans()` recorre todas las
       columnas de texto, `text[]` y `json(b)` de `public` (más las rutas del
       Estudio) y marca como huérfano sólo lo que ningún texto menciona, con más
@@ -61,10 +65,19 @@ de Supabase antes y después de esta fase y añadirlo a `provider_settings`.
       Graph de `/nl` y los correos de open house (JPEG 640 px). El prompt de
       newsletters y `docs/agents/domains.md` explican cómo migrar webs
       externas; la de A&J sigue con URLs de Supabase hasta migrarla.
+      Verificado en producción tras el merge (PR #322): la primera petición
+      da `x-vercel-cache: MISS` y las siguientes `HIT`, igual con `fmt=jpeg`;
+      un ancho no canónico (`w=600`) responde 308 a `w=640`.
 - [x] **Storage por tenant:** el panel ya lo tenía; Configuración muestra
       "Tu almacenamiento" al owner (`tenant_storage_usage`).
 
 ## Pendientes conocidos
+
+- Dylan revisa los 56 huérfanos de la primera detección en
+  `/admin/operacion` y decide si pulsa "Borrar huérfanos".
+- La web externa de A&J sigue cargando las fotos desde Supabase a tamaño
+  completo; migrarla a `/api/img` (guía en `docs/agents/domains.md`) cumple el
+  criterio "la web pública no descarga el original" también fuera del CRM.
 
 - El logo (`removeOldLogoObject`) y `removePropertyMedia` borran sin pasar por
   `is_storage_object_referenced()`: una foto de propiedad o un logo pegado en

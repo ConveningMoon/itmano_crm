@@ -29,7 +29,7 @@ cerrar la fase 8, actualiza esa sección de `product.md`.
 | 1 | Seguridad y limpieza rápida | [fase-01-seguridad-limpieza.md](fase-01-seguridad-limpieza.md) | — | ✅ mergeada con el PR #311 (2026-11-20) |
 | 2 | Panel de operación y alertas | [fase-02-panel-operacion.md](fase-02-panel-operacion.md) | 1 | 🟨 2A mergeada con el PR #311 (2026-11-20); falta anotar los datos de proveedores y la 2B |
 | 3 | Correo: Magic Links, cuotas de Resend y crons | [fase-03-correo-auth-crons.md](fase-03-correo-auth-crons.md) | 2 (tabla de métricas) | 🟨 código mergeado (PR #311, 2026-11-20); hook probado en sandbox (2026-11-30); faltan pasar producción al hook, cron-job.org, Inbound y D8 |
-| 4 | Storage: optimización y limpieza | [fase-04-storage.md](fase-04-storage.md) | — (paralela a 2-3) | 🟨 en `feat/saas-fase-04-storage` (2026-12-01) |
+| 4 | Storage: optimización y limpieza | [fase-04-storage.md](fase-04-storage.md) | — (paralela a 2-3) | ✅ mergeada con el PR #322 (2026-12-01); caché de `/api/img` verificada en producción; falta revisar y borrar los 56 huérfanos |
 | 5 | Cobros con Paddle Live | [fase-05-cobros-paddle.md](fase-05-cobros-paddle.md) | 1 | 🟨 código mergeado (PR #313 y #314); faltan el catálogo y las variables en Paddle sandbox y Live, la prueba de punta a punta y el primer cobro real |
 | 6 | Límites del plan en código | [fase-06-limites-plan.md](fase-06-limites-plan.md) | 5 | ✅ mergeada con el PR #317 (2026-11-28) |
 | 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | ✅ mergeada con los PR #319 y #320 (2026-11-30); webhook registrado y prueba de punta a punta hecha en sandbox |
@@ -169,3 +169,8 @@ Anota aquí, con fecha, lo que una fase descubrió y cambia a otra.
   `filterUnreferenced()` (`src/lib/storage/references.ts`). Las rutas que usan
   sharp se declaran en `outputFileTracingIncludes` por prefijo: una llave con
   corchetes (`/leads/[id]`) no casa y el check del build la rechaza.
+- 2026-12-01 — Fase 4: línea base de egress de producción (Supabase → Usage,
+  15–30 nov): ~12 MB/día sin caché (~0,4 GB/mes) y ~75 MB cacheados en el
+  periodo, < 10 % de los 5 GB de Free. Vercel no devuelve `s-maxage` al
+  navegador (sólo `max-age`); para comprobar el CDN mira `x-vercel-cache`
+  (MISS y luego HIT). En Windows, `curl` necesita `--ssl-no-revoke`.
