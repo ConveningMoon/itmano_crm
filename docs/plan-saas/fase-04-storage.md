@@ -48,7 +48,10 @@ de Supabase antes y después de esta fase y añadirlo a `provider_settings`.
       de 7 días. El cron diario `platform-ops` refresca `storage_orphans`;
       `/admin/operacion` los lista y el botón "Borrar huérfanos" recomprueba
       cada nombre (`storage_objects_still_orphaned`) antes de borrarlo. Nada se
-      borra solo. Primera detección en producción: 56 objetos, 26 MB.
+      borra solo. Primera detección en producción: 56 objetos, 26 MB; Dylan
+      los borró desde el panel el 2026-12-01. Después quedaron 499 objetos
+      (217 MB), 0 huérfanos, y ninguna de las 490 URLs de Storage que guarda
+      la base apunta a un archivo inexistente.
 - [x] **Borrar al borrar:** agentes (foto), canales (imágenes de su página) e
       imágenes del Estudio borran sus archivos tras borrar la fila, sólo si
       `is_storage_object_referenced()` dice que nadie más los usa. Propiedades,
@@ -73,8 +76,6 @@ de Supabase antes y después de esta fase y añadirlo a `provider_settings`.
 
 ## Pendientes conocidos
 
-- Dylan revisa los 56 huérfanos de la primera detección en
-  `/admin/operacion` y decide si pulsa "Borrar huérfanos".
 - La web externa de A&J sigue cargando las fotos desde Supabase a tamaño
   completo; migrarla a `/api/img` (guía en `docs/agents/domains.md`) cumple el
   criterio "la web pública no descarga el original" también fuera del CRM.
