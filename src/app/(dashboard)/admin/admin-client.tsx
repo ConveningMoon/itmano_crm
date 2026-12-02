@@ -10,6 +10,7 @@ import { PLAN_CONFIG, PLAN_ORDER, SUBSCRIPTION_STATUS_LABELS, BILLING_CYCLE_LABE
 import { TRIAL, trialDaysLeft, trialEndsAtFromNow } from '@/lib/plans'
 import { FechaLocal } from '@/components/ui/local-date'
 import { DEFAULT_TENANT_PRIMARY_COLOR } from '@/lib/tenants/defaults'
+import { slugify } from '@/lib/tenants/slug'
 
 type EditableStatus = 'trial' | 'active' | 'cancelled' | 'expired' | 'paused' | 'past_due'
 
@@ -54,11 +55,6 @@ const CARD: React.CSSProperties = {
 const CARD_HEADER: React.CSSProperties = {
   padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)',
   fontSize: '14px', fontWeight: 500, color: 'var(--text-primary)',
-}
-
-function slugify(name: string): string {
-  return name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)
 }
 
 // ─── Create tenant ──────────────────────────────────────────────────────────

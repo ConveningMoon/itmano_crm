@@ -1,0 +1,62 @@
+import type { createAdminClient } from '@/lib/supabase/admin'
+import { HOSTED_SUBDOMAIN_REWRITE } from '@/lib/hosted-page'
+
+type AdminDb = ReturnType<typeof createAdminClient>
+
+export const SLUG_MIN = 3
+export const SLUG_MAX = 40
+
+const SLUG_FORMAT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** Direcciones que el producto usa para sí mismo; ningún tenant puede tomarlas. */
+export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
+  'www', 'app', 'api', 'admin', 'mail', 'lm', 'events', 'forms', 'properties',
+  'news', 'itmano', 'registro', 'login', 'auth', 'pago', 'planes', 'soporte',
+  'help', 'ayuda', 'static', 'assets',
+  ...Object.keys(HOSTED_SUBDOMAIN_REWRITE),
+])
+
+/** Propone una dirección a partir del nombre del negocio. */
+export function slugify(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, SLUG_MAX)
+    .replace(/-+$/g, '')
+}
+
+export function slugError(slug: string): 'formato' | 'reservado' | null {
+  // Los reservados van primero: 'lm' es más corto que el mínimo y aun así debe
+  // decir "reservada", no "formato".
+  if (RESERVED_SLUGS.has(slug)) return 'reservado'
+  if (slug.length < SLUG_MIN || slug.length > SLUG_MAX || !SLUG_FORMAT.test(slug)) return 'formato'
+  return null
+}
+
+/**
+ * ¿La dirección ya está tomada? Cuenta los tenants y las solicitudes de
+ * registro vigentes de otra persona (`exceptEmail` deja reintentar a quien ya
+ * la apartó).
+ */
+export async function isSlugTaken(db: AdminDb, slug: string, exceptEmail?: string): Promise<boolean> {
+  const { data: tenant } = await db
+    .from('tenants')
+    .select('id')
+    .eq('slug', slug)
+    .limit(1)
+    .maybeSingle()
+  if (tenant) return true
+
+  let q = db
+    .from('signup_requests')
+    .select('id')
+    .eq('slug', slug)
+    .in('status', ['pending', 'processing'])
+    .gt('expires_at', new Date().toISOString())
+  if (exceptEmail) q = q.neq('email', exceptEmail)
+  const { data: request } = await q.limit(1).maybeSingle()
+  return Boolean(request)
+}

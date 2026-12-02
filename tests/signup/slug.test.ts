@@ -1,0 +1,66 @@
+import { describe, it, expect } from 'vitest'
+import { slugify, slugError, isSlugTaken, RESERVED_SLUGS } from '@/lib/tenants/slug'
+import { HOSTED_SUBDOMAIN_REWRITE } from '@/lib/hosted-page'
+
+describe('slugify', () => {
+  it('quita acentos y símbolos', () => {
+    expect(slugify('Inmobiliaria Peña & Hijos')).toBe('inmobiliaria-pena-hijos')
+  })
+  it('topa en 40 caracteres', () => {
+    expect(slugify('a'.repeat(60)).length).toBe(40)
+  })
+  it('no deja guiones en los extremos tras el tope', () => {
+    expect(slugify('a'.repeat(39) + ' b')).toBe('a'.repeat(39))
+  })
+})
+
+describe('slugError', () => {
+  it('rechaza formato inválido', () => {
+    expect(slugError('ab')).toBe('formato')
+    expect(slugError('a'.repeat(41))).toBe('formato')
+    expect(slugError('Mi-Equipo')).toBe('formato')
+    expect(slugError('mi--equipo')).toBe('formato')
+  })
+  it('rechaza reservados, incluidos los subdominios alojados', () => {
+    expect(slugError('admin')).toBe('reservado')
+    expect(slugError('lm')).toBe('reservado')
+    for (const sub of Object.keys(HOSTED_SUBDOMAIN_REWRITE)) {
+      expect(RESERVED_SLUGS.has(sub)).toBe(true)
+    }
+  })
+  it('acepta un slug válido', () => {
+    expect(slugError('mi-equipo')).toBeNull()
+  })
+})
+
+function fakeDb(tenant: unknown, request: unknown) {
+  const calls: Array<[string, string, unknown]> = []
+  const chain = (data: unknown, table: string) => {
+    const q: Record<string, unknown> = {}
+    for (const m of ['select', 'eq', 'in', 'gt', 'neq', 'limit']) {
+      q[m] = (...a: unknown[]) => { calls.push([table, m, a]); return q }
+    }
+    q.maybeSingle = async () => ({ data, error: null })
+    return q
+  }
+  return {
+    calls,
+    from: (t: string) => chain(t === 'tenants' ? tenant : request, t),
+  }
+}
+
+describe('isSlugTaken', () => {
+  it('true si el tenant existe', async () => {
+    const db = fakeDb({ id: 't' }, null)
+    expect(await isSlugTaken(db as never, 'x-y')).toBe(true)
+  })
+  it('true si hay solicitud vigente', async () => {
+    const db = fakeDb(null, { id: 'r' })
+    expect(await isSlugTaken(db as never, 'x-y')).toBe(true)
+  })
+  it('false si no hay nada y excluye el email propio', async () => {
+    const db = fakeDb(null, null)
+    expect(await isSlugTaken(db as never, 'x-y', 'a@b.com')).toBe(false)
+    expect(db.calls.some(([t, m, a]) => t === 'signup_requests' && m === 'neq' && JSON.stringify(a) === JSON.stringify(['email', 'a@b.com']))).toBe(true)
+  })
+})

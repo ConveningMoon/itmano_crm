@@ -9,12 +9,12 @@ import { columns } from '@/lib/supabase/columns'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { ADMIN_TENANT_COOKIE } from '@/lib/auth/admin-tenant'
 import { findAuthUserByEmail, normalizeEmail } from '@/lib/auth/admin-users'
-import { TRIAL, trialEndsAtFromNow } from '@/lib/plans'
-import { initialAiBudgetUsd, planAiBudgetUsd } from '@/lib/services/ai-budget'
+import { planAiBudgetUsd } from '@/lib/services/ai-budget'
 import type { SubscriptionPlan } from '@/lib/subscriptions'
 import { resendForAccount, resolveResendAccount, resendAccountConfigured } from '@/lib/resend'
 import { cleanDisplayName, normalizeLocalPart, ownSendingDomain } from '@/lib/email/sender-address'
-import { DEFAULT_TENANT_PRIMARY_COLOR } from '@/lib/tenants/defaults'
+import { provisionTenant } from '@/lib/tenants/provision'
+import { isSlugTaken, slugError, SLUG_MAX, SLUG_MIN } from '@/lib/tenants/slug'
 import { resumeQuotaPausedRuns } from '@/lib/subscriptions/quota'
 import { degradedTransition, manualDegradedAt, expiredTrialEndsAt } from '@/lib/subscriptions/transition'
 import { restoreAfterReactivation } from '@/lib/subscriptions/reactivate'
@@ -99,59 +99,28 @@ export async function createTenant(
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Datos inválidos' }
   }
 
-  // id is derived from the slug, consistent with 'tenant-aj'.
-  const id       = `tenant-${parsed.data.slug}`
   const supabase = createAdminClient()
 
-  // Reject a duplicate id OR slug up front for a clean message (the unique slug
-  // constraint is the DB-level backstop).
-  const { data: existing } = await supabase
-    .from('tenants')
-    .select('id')
-    .or(`id.eq.${id},slug.eq.${parsed.data.slug}`)
-    .limit(1)
-    .maybeSingle()
-  if (existing) {
-    return { ok: false, error: `Ya existe un tenant con el slug "${parsed.data.slug}".` }
+  const slugProblem = slugError(parsed.data.slug)
+  if (slugProblem === 'reservado') return { ok: false, error: 'Esa dirección está reservada.' }
+  if (slugProblem === 'formato') {
+    return { ok: false, error: `El slug debe tener entre ${SLUG_MIN} y ${SLUG_MAX} caracteres.` }
   }
 
-  // email_from_address is intentionally omitted (nullable; configured later).
-  //
-  // El presupuesto de IA se escribe SIEMPRE, nunca se deja al DEFAULT de la
-  // columna: ese default es $10 fijo y no sabe de planes, así que un Partner
-  // nacía con $10 en vez de $75. initialAiBudgetUsd resuelve el trial también.
-  const { error } = await supabase.from('tenants').insert({
-    id,
-    name:          parsed.data.name,
-    slug:          parsed.data.slug,
-    primary_color: parsed.data.primaryColor ?? DEFAULT_TENANT_PRIMARY_COLOR,
-    ai_monthly_limit_usd: initialAiBudgetUsd(parsed.data.plan, parsed.data.startTrial),
+  const taken = `Ya existe un tenant con el slug "${parsed.data.slug}".`
+  if (await isSlugTaken(supabase, parsed.data.slug)) return { ok: false, error: taken }
+
+  // Alta atómica (tenant, suscripción y etiquetas) por la RPC compartida con el
+  // registro autoservicio; el índice único de slug es el respaldo final.
+  const res = await provisionTenant(supabase, {
+    name:         parsed.data.name,
+    slug:         parsed.data.slug,
+    primaryColor: parsed.data.primaryColor,
+    plan:         parsed.data.plan,
+    startTrial:   parsed.data.startTrial,
   })
-  if (error) return { ok: false, error: error.message }
-
-  // Suscripción inicial (sales-led). Best-effort: si falla, el tenant existe y
-  // el plan se puede fijar luego desde la gestión (upsert).
-  const { error: subErr } = await supabase.from('subscriptions').insert(
-    parsed.data.startTrial
-      ? {
-          tenant_id:     id,
-          plan:          TRIAL.plan,
-          status:        'trial',
-          trial_ends_at: trialEndsAtFromNow().toISOString(),
-        }
-      : { tenant_id: id, plan: parsed.data.plan },
-  )
-  if (subErr) {
-    console.error(JSON.stringify({ service: 'create-tenant-subscription', tenant_id: id, error: subErr.message }))
-  }
-
-  // Catálogo de etiquetas por defecto (116). Best-effort, igual que la
-  // suscripción: si falla, el tenant existe y el catálogo se puede crear a mano
-  // desde Configuración → Etiquetas.
-  const { error: tagsErr } = await supabase.rpc('seed_default_lead_tags', { p_tenant_id: id })
-  if (tagsErr) {
-    console.error(JSON.stringify({ service: 'create-tenant-lead-tags', tenant_id: id, error: tagsErr.message }))
-  }
+  if (!res.ok) return { ok: false, error: res.error === 'slug_taken' ? taken : res.message }
+  const id = res.tenantId
 
   revalidatePath('/admin')
   return { ok: true, id }
