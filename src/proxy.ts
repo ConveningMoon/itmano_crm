@@ -123,7 +123,13 @@ export const config = {
 // listado — `xml` no tiene exclusión genérica — porque necesita entrar al
 // matcher para que el rewrite por host lo mande a /nl en news.itmano.com; ver
 // SEO_FILES arriba para su exención del guard de auth.
+//
+// Las palabras de ruta van ancladas: en lm.itmano.com la primera parte del path
+// es el slug del tenant, y sin ancla "registro-homes" se tomaba por /registro,
+// el proxy no corría y su página no se reescribía. `.rsc`, `.segments/` y
+// `.json` son las variantes de transporte que Next evalúa con este mismo
+// patrón: una página pública tiene que serlo también en ellas.
   matcher: [
-    '/((?!api|_next/static|_next/image|favicon.ico|login|auth|unsubscribe|planes|terminos|privacidad|reembolsos|pago|registro|hp/|web/|nl/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|css|txt|mp4|webm)$).+)',
+    '/((?!(?:api|login|auth|unsubscribe|planes|terminos|privacidad|reembolsos|pago|registro)(?:/|\\.rsc$|\\.segments/|\\.json$|$)|_next/static|_next/image|favicon.ico|hp/|web/|nl/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|css|txt|mp4|webm)$).+)',
   ],
 }

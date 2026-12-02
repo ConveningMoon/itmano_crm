@@ -1,16 +1,15 @@
 'use client'
 
-import { useRef, useState, useTransition } from 'react'
+import { useLayoutEffect, useReducer, useRef, useTransition } from 'react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { PLAN_ORDER, PLANS, TRIAL } from '@/lib/plans'
-import { BILLING_CYCLE_LABELS, type BillingCycle } from '@/lib/subscriptions'
+import { BILLING_CYCLE_LABELS } from '@/lib/subscriptions'
 import { slugify, SLUG_MAX, SLUG_MIN } from '@/lib/tenants/slug'
-import { signupPreset, type SignupPlan } from '@/lib/signup/preset'
+import { signupPreset } from '@/lib/signup/preset'
 import type { SignupInput, SignupResult } from '@/lib/signup/request'
 import { requestSignup } from './actions'
-
-type FieldErrors = NonNullable<Extract<SignupResult, { ok: false }>['fieldErrors']>
+import { effectiveChoice, INITIAL_FORM, presetKey, signupFormReducer, type PlanChoice, type SignupFormState } from './form-state'
 
 // El action puede no llegar a responder: sin red, o con el script de BotID
 // bloqueado por una extensión del navegador.
@@ -30,31 +29,32 @@ export function SignupForm() {
   const params = useSearchParams()
   const preset = signupPreset(params.get('plan'), params.get('ciclo'))
 
-  const [businessName, setBusinessName] = useState('')
-  const [email, setEmail] = useState('')
-  const [slug, setSlug] = useState('')
-  const [slugTouched, setSlugTouched] = useState(false)
-  const [plan, setPlan] = useState<SignupPlan>(preset.plan)
-  const [cycle, setCycle] = useState<BillingCycle>(preset.cycle)
-  const [acceptTerms, setAcceptTerms] = useState(false)
-
-  const [errors, setErrors] = useState<FieldErrors>({})
-  const [formError, setFormError] = useState<string | null>(null)
-  const [sentTo, setSentTo] = useState<string | null>(null)
+  const [state, dispatch] = useReducer(signupFormReducer, INITIAL_FORM)
+  const { businessName, email, slug, slugTouched, acceptTerms, errors, formError, sentTo } = state
+  const { plan, cycle } = effectiveChoice(preset, state.override)
   const [pending, startTransition] = useTransition()
   const formRef = useRef<HTMLFormElement>(null)
 
   const effectiveSlug = slugTouched ? slug : slugify(businessName)
 
-  function clearError(field: keyof SignupInput) {
-    setErrors(prev => (prev[field] ? { ...prev, [field]: undefined } : prev))
+  // <Activity> limpia los efectos al ocultar la página (form-state.ts).
+  useLayoutEffect(() => () => dispatch({ type: 'hidden' }), [])
+
+  function set(patch: Partial<SignupFormState>) {
+    dispatch({ type: 'patch', patch })
+  }
+  function clearErrors(...fields: (keyof SignupInput)[]) {
+    dispatch({ type: 'clearErrors', fields })
+  }
+  function choose(choice: Partial<PlanChoice>) {
+    set({ override: { plan, cycle, ...choice, key: presetKey(preset) } })
+    clearErrors('plan', 'cycle')
   }
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (pending) return
-    setFormError(null)
-    setErrors({})
+    set({ formError: null, errors: {} })
 
     startTransition(async () => {
       let result: SignupResult
@@ -69,16 +69,15 @@ export function SignupForm() {
           acceptTerms: acceptTerms as true,
         })
       } catch {
-        setFormError(NO_RESPONSE)
+        set({ formError: NO_RESPONSE })
         return
       }
       if (result.ok) {
-        setSentTo(result.email)
+        set({ sentTo: result.email })
         return
       }
       const fieldErrors = result.fieldErrors ?? {}
-      setErrors(fieldErrors)
-      setFormError(result.error ?? null)
+      set({ errors: fieldErrors, formError: result.error ?? null })
       const first = FIELD_IDS.find(([field]) => fieldErrors[field])
       if (first) formRef.current?.querySelector<HTMLElement>(`#${first[1]}`)?.focus()
     })
@@ -93,7 +92,7 @@ export function SignupForm() {
         </p>
         <p className="mk-body">¿No llegó? Revisa spam o vuelve a intentarlo en unos minutos.</p>
         <div>
-          <button type="button" className="mk-btn-ghost" onClick={() => setSentTo(null)}>
+          <button type="button" className="mk-btn-ghost" onClick={() => set({ sentTo: null })}>
             Volver al formulario
           </button>
         </div>
@@ -113,7 +112,10 @@ export function SignupForm() {
         <input
           id="su-business" className="mk-input" required minLength={2} maxLength={80} autoComplete="organization"
           value={businessName}
-          onChange={e => { setBusinessName(e.target.value); clearError('businessName'); if (!slugTouched) clearError('slug') }}
+          onChange={e => {
+            set({ businessName: e.target.value })
+            clearErrors('businessName', ...(slugTouched ? [] : ['slug' as const]))
+          }}
           aria-invalid={!!errors.businessName} aria-describedby={errors.businessName ? 'su-business-error' : undefined}
         />
         <FieldError id="su-business-error" message={errors.businessName} />
@@ -124,7 +126,7 @@ export function SignupForm() {
         <input
           id="su-email" type="email" className="mk-input" required maxLength={254} autoComplete="email"
           value={email}
-          onChange={e => { setEmail(e.target.value); clearError('email') }}
+          onChange={e => { set({ email: e.target.value }); clearErrors('email') }}
           aria-invalid={!!errors.email} aria-describedby={errors.email ? 'su-email-error' : undefined}
         />
         <FieldError id="su-email-error" message={errors.email} />
@@ -138,10 +140,9 @@ export function SignupForm() {
           value={effectiveSlug}
           onChange={e => {
             const next = e.target.value.toLowerCase().replace(/\s+/g, '-')
-            setSlug(next)
             // Vaciarla vuelve a sugerirla desde el nombre.
-            setSlugTouched(next !== '')
-            clearError('slug')
+            set({ slug: next, slugTouched: next !== '' })
+            clearErrors('slug')
           }}
           aria-invalid={!!errors.slug}
           aria-describedby={errors.slug ? 'su-slug-preview su-slug-error' : 'su-slug-preview'}
@@ -157,13 +158,13 @@ export function SignupForm() {
         <div style={{ display: 'grid', gap: '10px' }}>
           <Choice
             id="su-plan-trial" name="plan" checked={plan === 'trial'}
-            onSelect={() => { setPlan('trial'); clearError('plan'); clearError('cycle') }}
+            onSelect={() => choose({ plan: 'trial' })}
             label={`Prueba ${TRIAL.days} días`} detail="Sin tarjeta"
           />
           {PLAN_ORDER.map(key => (
             <Choice
               key={key} id={`su-plan-${key}`} name="plan" checked={plan === key}
-              onSelect={() => { setPlan(key); clearError('plan') }}
+              onSelect={() => choose({ plan: key })}
               label={PLANS[key].label}
               detail={cycle === 'year' ? PLANS[key].inversionAnual : PLANS[key].inversion}
             />
@@ -179,7 +180,7 @@ export function SignupForm() {
             {(['month', 'year'] as const).map(c => (
               <Choice
                 key={c} id={`su-cycle-${c}`} name="cycle" checked={cycle === c}
-                onSelect={() => { setCycle(c); clearError('cycle') }}
+                onSelect={() => choose({ cycle: c })}
                 label={BILLING_CYCLE_LABELS[c]}
               />
             ))}
@@ -196,7 +197,7 @@ export function SignupForm() {
         <label htmlFor="su-terms" style={{ display: 'flex', gap: '10px', alignItems: 'flex-start', fontSize: '14px', lineHeight: 1.5, color: 'var(--text-secondary)', cursor: 'pointer' }}>
           <input
             id="su-terms" type="checkbox" required checked={acceptTerms}
-            onChange={e => { setAcceptTerms(e.target.checked); clearError('acceptTerms') }}
+            onChange={e => { set({ acceptTerms: e.target.checked }); clearErrors('acceptTerms') }}
             style={{ marginTop: '4px', accentColor: 'var(--accent-gold)' }}
             aria-invalid={!!errors.acceptTerms} aria-describedby={errors.acceptTerms ? 'su-terms-error' : undefined}
           />

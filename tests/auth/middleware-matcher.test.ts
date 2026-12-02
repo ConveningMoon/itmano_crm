@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, it, expect } from 'vitest'
 
 // MUST mirror the literal in src/proxy.ts `config.matcher` (Next 16 renamed
@@ -5,7 +6,7 @@ import { describe, it, expect } from 'vitest'
 // can't import it here without pulling in next/server — this copy is the contract,
 // asserted below. If you change the proxy matcher, change this string too (and the
 // cases will tell you if a public route accidentally became protected).
-const MATCHER = '/((?!api|_next/static|_next/image|favicon.ico|login|auth|unsubscribe|planes|terminos|privacidad|reembolsos|pago|registro|hp/|web/|nl/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|css|txt|mp4|webm)$).+)'
+const MATCHER = '/((?!(?:api|login|auth|unsubscribe|planes|terminos|privacidad|reembolsos|pago|registro)(?:/|\\.rsc$|\\.segments/|\\.json$|$)|_next/static|_next/image|favicon.ico|hp/|web/|nl/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|css|txt|mp4|webm)$).+)'
 
 const matcherRe = new RegExp(`^${MATCHER}$`)
 const isProtected = (path: string) => matcherRe.test(path)
@@ -24,6 +25,14 @@ describe('middleware matcher — public/system routes are NOT protected', () => 
     // correo de confirmación llega a /registro/confirmar.
     '/registro',
     '/registro/confirmar',
+    '/api',
+    '/unsubscribe/abc',
+    // Variantes de transporte del App Router: el matcher compilado las evalúa
+    // tal cual, así que la página pública también lo es en RSC.
+    '/login.rsc',
+    '/registro.rsc',
+    '/planes.segments/_tree.segment.rsc',
+    '/registro/confirmar.rsc',
     '/robots.txt',
     '/login',
     '/auth/callback',
@@ -87,6 +96,29 @@ describe('middleware matcher — sitemap.xml pasa por el proxy, robots.txt no', 
   it('robots.txt se queda fuera del matcher (lo excluye el patrón genérico .txt$)', () => {
     expect(isProtected('/robots.txt')).toBe(false)
   })
+})
+
+// Las direcciones de los tenants (/registro-homes/guia en lm.itmano.com) sólo
+// llegan a su página si el proxy corre y reescribe por host. Una palabra
+// excluida sin anclar las dejaba fuera.
+describe('middleware matcher — un slug que empieza como una ruta pública SÍ pasa por el proxy', () => {
+  const slugs = [
+    '/registros', '/registro-homes/guia', '/authentic-homes', '/login-realty/x', '/pagos-miami',
+    '/planes-y-casas', '/apiary-homes', '/terminos-x', '/privacidad-x', '/reembolsos-x', '/unsubscribed',
+  ]
+  for (const p of slugs) {
+    it(`handles ${p}`, () => {
+      expect(isProtected(p)).toBe(true)
+    })
+  }
+})
+
+// El literal no se puede importar sin arrastrar next/server, pero sí comparar
+// como texto: la copia no puede divergir del proxy.
+it('la copia del matcher es idéntica a la de src/proxy.ts', () => {
+  const src = readFileSync('src/proxy.ts', 'utf8')
+  const literal = /matcher: \[\s*'([^']+)'/.exec(src)![1]
+  expect(literal.replaceAll('\\\\', '\\')).toBe(MATCHER)
 })
 
 describe('middleware matcher — dashboard pages ARE protected', () => {
