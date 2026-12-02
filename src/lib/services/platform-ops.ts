@@ -10,10 +10,13 @@ import { alertsTelegramText, deliverPlatformAlerts } from '@/lib/services/platfo
 //   1. foto de métricas en platform_metrics (tendencia, no sólo el hoy),
 //   2. alertas nuevas por Telegram a los super_admin (deduplicadas),
 //   3. purga de lo que tiene más de RETENTION_DAYS,
-//   4. detección de archivos huérfanos de Storage (storage_orphans).
+//   4. detección de archivos huérfanos de Storage (storage_orphans),
+//   5. purga de solicitudes de registro sin confirmar (signup_requests).
 // Cada paso corre aislado: uno que falla no impide los otros.
 
 const RETENTION_DAYS = 400
+/** Las solicitudes de registro no confirmadas (incluye señuelos) viven 30 días. */
+const SIGNUP_RETENTION_DAYS = 30
 
 export interface PlatformOpsReport {
   metrics:  number
@@ -166,6 +169,17 @@ export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOp
     report.orphans = { count: Number(row?.orphans ?? 0), bytes: Number(row?.bytes ?? 0) }
   } catch (err) {
     report.warnings.push(`storage_orphans: detección no disponible (${err instanceof Error ? err.message : String(err)})`)
+  }
+
+  // 5. Solicitudes de registro sin confirmar: todo lo que no es 'consumed'
+  //    (pending, processing, failed y señuelos) de más de 30 días. Las
+  //    consumidas son el historial del alta y se conservan. Fallo = aviso.
+  try {
+    const cutoff = new Date(now.getTime() - SIGNUP_RETENTION_DAYS * 86_400_000).toISOString()
+    const { error } = await db.from('signup_requests').delete().neq('status', 'consumed').lt('created_at', cutoff)
+    if (error) throw new Error(error.message)
+  } catch (err) {
+    report.warnings.push(`signup_requests: purga no disponible (${err instanceof Error ? err.message : String(err)})`)
   }
 
   return report

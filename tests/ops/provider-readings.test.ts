@@ -8,7 +8,7 @@ const getInput = vi.fn()
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
-    from: () => ({ insert: (r: unknown) => insert(r), delete: () => ({ lt: async () => ({ error: null }) }) }),
+    from: () => ({ insert: (r: unknown) => insert(r), delete: () => ({ lt: async () => ({ error: null }), neq: () => ({ lt: async () => ({ error: null }) }) }) }),
     rpc: (...a: unknown[]) => rpc(...a),
   }),
 }))

@@ -69,3 +69,18 @@ export function StorageOrphansSkeleton() {
     </div>
   )
 }
+
+// Registros recientes: tres conteos y la tabla de solicitudes abiertas.
+export function SignupsSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Cargando registros" className="settings-stack">
+      {[...Array(3)].map((_, j) => (
+        <div key={j} className="settings-inline" style={{ justifyContent: 'space-between' }}>
+          <Skeleton w="120px" h={12} r={3} />
+          <Skeleton w="40px" h={12} r={3} />
+        </div>
+      ))}
+      <ListCardSkeleton rows={3} />
+    </div>
+  )
+}

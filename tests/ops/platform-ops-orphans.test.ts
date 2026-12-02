@@ -5,10 +5,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const insert = vi.fn()
 const rpc = vi.fn()
+const neq = vi.fn()
+const purgeSignups = vi.fn()
 
 vi.mock('@/lib/supabase/admin', () => ({
   createAdminClient: () => ({
-    from: () => ({ insert: (r: unknown) => insert(r), delete: () => ({ lt: async () => ({ error: null }) }) }),
+    from: () => ({
+      insert: (r: unknown) => insert(r),
+      delete: () => ({
+        lt: async () => ({ error: null }),
+        neq: (...a: unknown[]) => { neq(...a); return { lt: (...b: unknown[]) => purgeSignups(...b) } },
+      }),
+    }),
     rpc: (...a: unknown[]) => rpc(...a),
   }),
 }))
@@ -35,7 +43,8 @@ const orphanRpc = (impl: () => unknown) => rpc.mockImplementation(async (fn: str
   fn === 'refresh_storage_orphans' ? impl() : { data: [], error: null })
 
 beforeEach(() => {
-  insert.mockReset(); rpc.mockReset()
+  insert.mockReset(); rpc.mockReset(); neq.mockReset(); purgeSignups.mockReset()
+  purgeSignups.mockResolvedValue({ error: null })
   insert.mockResolvedValue({ error: null })
 })
 
@@ -64,5 +73,21 @@ describe('runPlatformOps · huérfanos', () => {
     expect(r.errors).toEqual([])
     expect(r.warnings).toHaveLength(1)
     expect(r.warnings[0]).toContain('fetch failed')
+  })
+})
+
+describe('runPlatformOps · purga de registros', () => {
+  it('borra lo no consumido con más de 30 días y un fallo es aviso', async () => {
+    orphanRpc(() => ({ data: [{ orphans: 0, bytes: 0 }], error: null }))
+    const ok = await runPlatformOps(new Date('2026-12-01T06:00:00Z'))
+    expect(neq).toHaveBeenCalledWith('status', 'consumed')
+    expect(purgeSignups).toHaveBeenCalledWith('created_at', '2026-11-01T06:00:00.000Z')
+    expect(ok.warnings).toEqual([])
+
+    purgeSignups.mockResolvedValue({ error: { message: 'permission denied' } })
+    const bad = await runPlatformOps(new Date('2026-12-01T06:00:00Z'))
+    expect(bad.errors).toEqual([])
+    expect(bad.warnings).toEqual(['signup_requests: purga no disponible (permission denied)'])
+    expect(bad.purged).toBe(true)
   })
 })

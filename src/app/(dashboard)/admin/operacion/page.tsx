@@ -4,6 +4,7 @@ import { AlertTriangle, DollarSign, Bot, TrendingUp } from 'lucide-react'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { getPlatformOpsInput } from '@/lib/data/platform-ops'
 import { getStorageOrphansSummary } from '@/lib/data/storage-orphans'
+import { getSignupSummary } from '@/lib/data/signups'
 import { buildOpsModel } from '@/lib/ops/model'
 import { buildAlerts } from '@/lib/ops/alerts'
 import { freshOnNavigation } from '@/components/layout/fresh-page'
@@ -15,9 +16,10 @@ import {
   AlertsSection, CalendarSection, HealthSection, IntegrationsSection, ProvidersSection, TenantsSection,
   type IntegrationGroup,
 } from './sections'
-import { OperacionSkeleton, StorageOrphansSkeleton, TelegramBotSkeleton } from './operacion-skeleton'
+import { OperacionSkeleton, SignupsSkeleton, StorageOrphansSkeleton, TelegramBotSkeleton } from './operacion-skeleton'
 import { TelegramBotSection } from './telegram-bot-section'
 import { StorageOrphansSection } from './storage-orphans-section'
+import { SignupsSection } from './signups-section'
 import { webhookRegistration } from '@/lib/telegram/webhook-guard'
 
 export const metadata = pageMetadata('/admin/operacion')
@@ -54,6 +56,8 @@ async function OperacionContent() {
   // Se lanza ya y la espera su propio <Suspense>: corre en paralelo con el resto.
   const orphans = getStorageOrphansSummary()
   orphans.catch(() => {}) // el error lo pinta la sección; aquí sólo evita el rechazo sin manejar
+  const signups = getSignupSummary()
+  signups.catch(() => {})
   const input = await getPlatformOpsInput()
   const model = buildOpsModel(input)
   const pending = buildAlerts(model)
@@ -103,6 +107,13 @@ async function OperacionContent() {
         <SettingsSectionHead title="Archivos huérfanos" description="Archivos de Storage que nada en la base usa. Se detectan cada día; el borrado es manual y se revisa antes." />
         <Suspense fallback={<StorageOrphansSkeleton />}>
           <StorageOrphansSection summary={orphans} />
+        </Suspense>
+      </section>
+
+      <section>
+        <SettingsSectionHead title="Registros" description="Altas por autoservicio de los últimos 30 días: lo confirmado, lo que espera y lo que falló." />
+        <Suspense fallback={<SignupsSkeleton />}>
+          <SignupsSection summary={signups} />
         </Suspense>
       </section>
 
