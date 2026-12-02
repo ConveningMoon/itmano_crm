@@ -122,7 +122,7 @@ export default function PlanesPage() {
               con IA y las secuencias de correo.
             </p>
             <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '28px', flexWrap: 'wrap' }}>
-              <Link href="/#contacto" className="mk-btn-gold btn-cta">Empieza tu prueba de {TRIAL.days} días</Link>
+              <Link href="/registro" className="mk-btn-gold btn-cta">Empieza tu prueba de {TRIAL.days} días</Link>
               <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
                 <strong style={{ color: 'var(--accent-gold)', fontWeight: 600 }}>100% gratis</strong>
                 {' '}· sin tarjeta de crédito · experiencia {PLANS[TRIAL.plan].label} completa
@@ -267,7 +267,7 @@ export default function PlanesPage() {
                 totalmente gratis, sin tarjeta de crédito.
               </p>
               <div style={{ marginTop: '24px', display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
-                <Link href="/#contacto" className="mk-btn-gold btn-cta">Empieza tu prueba</Link>
+                <Link href="/registro" className="mk-btn-gold btn-cta">Empieza tu prueba</Link>
                 <Link href="/#ia" className="mk-btn-ghost">Ver cómo funciona</Link>
               </div>
             </div>

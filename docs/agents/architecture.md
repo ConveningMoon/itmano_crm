@@ -23,8 +23,10 @@ routing, layouts, Server Actions, caching o `src/proxy.ts`, lee la guía exacta 
 
 ## Auth y personas
 
-El acceso usa Magic Link (`signInWithOtp`) y los registros están cerrados. Los
-roles autoritativos se resuelven en `src/lib/auth/tenant-context.ts`:
+El acceso usa Magic Link (`signInWithOtp`). Supabase mantiene los registros
+cerrados (el login nunca crea usuarios): la única puerta de alta autoservicio es
+`/registro`, y el usuario lo crea el servidor al confirmar el correo
+(`/registro/confirmar`). Los roles autoritativos se resuelven en `src/lib/auth/tenant-context.ts`:
 `super_admin`, `agent_owner` y `agent`.
 
 `agents` representa miembros del equipo inmobiliario, no usuarios de login.

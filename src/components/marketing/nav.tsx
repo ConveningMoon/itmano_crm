@@ -66,7 +66,7 @@ export function MarketingNav() {
           <Link href="/login" className="mk-btn-ghost" style={{ padding: '9px 18px' }}>
             Iniciar sesión
           </Link>
-          <Link href="/#contacto" className="mk-btn-gold btn-cta" style={{ padding: '9px 18px' }}>
+          <Link href="/registro" className="mk-btn-gold btn-cta" style={{ padding: '9px 18px' }}>
             Empieza gratis
           </Link>
           <button

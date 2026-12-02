@@ -60,9 +60,9 @@ export default function LandingPage() {
                 y te dice qué decirle. Captación, seguimiento, propiedades y newsletters, con tu marca.
               </p>
               <div className="lp-cta">
-                <a href="#contacto" className="mk-btn-gold btn-cta">
+                <Link href="/registro" className="mk-btn-gold btn-cta">
                   Empieza tu prueba de {TRIAL.days} días
-                </a>
+                </Link>
                 <Link href="/planes" className="mk-btn-ghost">
                   Ver planes
                 </Link>
@@ -197,9 +197,9 @@ export default function LandingPage() {
             <p className="mk-body" style={{ marginTop: '12px' }}>
               La experiencia {TRIAL_PLAN} completa, sin tarjeta de crédito y con la IA incluida de cortesía.
             </p>
-            <a href="#contacto" className="mk-btn-gold btn-cta" style={{ marginTop: '28px', width: '100%' }}>
+            <Link href="/registro" className="mk-btn-gold btn-cta" style={{ marginTop: '28px', width: '100%' }}>
               Empieza tu prueba
-            </a>
+            </Link>
             <Link href="/planes" className="mk-invest-link">
               Compara los planes en detalle, y contra el resto del mercado
               <ArrowRight size={14} strokeWidth={1.75} aria-hidden />

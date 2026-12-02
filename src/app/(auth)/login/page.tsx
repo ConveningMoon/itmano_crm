@@ -2,14 +2,16 @@
 
 import { useState, useRef, useEffect, Suspense } from 'react'
 import Image from 'next/image'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { FadeIn } from '@/components/motion/primitives'
 import { createClient } from '@/lib/supabase/client'
 
 const COOLDOWN_SECONDS = 60
 
-// B2B private tool: only pre-provisioned accounts (admin onboarding / agent
-// invitations) can log in. Revealing account existence is an accepted trade-off.
+// El login nunca crea cuentas: entran las ya aprovisionadas (alta en /registro,
+// onboarding por admin o invitación de agente). Revelar si existe la cuenta es
+// un trade-off aceptado.
 const NO_ACCESS_MSG = 'Este correo no tiene acceso a la plataforma. Si crees que es un error, contacta a tu administrador.'
 
 // Maps a ?error= query param (set by the callback / middleware / context guard)
@@ -236,6 +238,13 @@ function LoginForm() {
               </div>
             )}
           </>
+
+        <div style={{ textAlign: 'center', fontSize: '12px', color: 'var(--text-secondary)' }}>
+          ¿No tienes cuenta?{' '}
+          <Link href="/registro" style={{ color: 'var(--accent-gold)', textDecoration: 'underline' }}>
+            Crea una
+          </Link>
+        </div>
 
         <div style={{ textAlign: 'center', fontSize: '11px', color: 'var(--text-muted)' }}>
           ITMANO CRM

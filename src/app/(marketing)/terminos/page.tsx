@@ -35,8 +35,8 @@ export default function TerminosPage() {
 
       <h2>3. Cuentas</h2>
       <p>
-        Las cuentas se crean exclusivamente a través del equipo de ITMANO; no hay
-        registro autoservicio. El acceso es mediante enlaces de un solo uso
+        Puedes crear una cuenta en itmano.com/registro con un correo que
+        verificas; también podemos crearla por ti. El acceso es mediante enlaces de un solo uso
         enviados al correo registrado (sin contraseñas). Eres responsable de
         mantener el control del buzón de correo asociado a tu cuenta y de la
         actividad realizada desde tus accesos.

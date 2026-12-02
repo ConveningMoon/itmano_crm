@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { PLAN_ORDER, PLANS } from '@/lib/plans'
 import { BILLING_CYCLE_LABELS, type BillingCycle } from '@/lib/subscriptions'
 
@@ -70,6 +71,21 @@ export function PricingTable({ children }: { children: React.ReactNode }) {
             </tr>
           </thead>
           <tbody>{children}</tbody>
+          <tfoot>
+            <tr>
+              <td />
+              {PLAN_ORDER.map(key => (
+                <td key={key} style={{ textAlign: 'center', padding: '16px 8px' }}>
+                  <Link
+                    href={`/registro?plan=${key}&ciclo=${cycle === 'year' ? 'anual' : 'mensual'}`}
+                    className={`${PLANS[key].highlighted ? 'mk-btn-gold' : 'mk-btn-ghost'} btn-cta`}
+                  >
+                    Elegir {PLANS[key].label}
+                  </Link>
+                </td>
+              ))}
+            </tr>
+          </tfoot>
         </table>
       </div>
     </>
