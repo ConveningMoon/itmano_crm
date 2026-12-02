@@ -27,9 +27,14 @@ export const PUBLIC_LIMITS = {
 const WINDOW_S = 60
 
 export function clientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for')
+  return clientIpFromHeaders(request.headers)
+}
+
+/** Igual que `clientIp`, para Server Actions (`await headers()`). */
+export function clientIpFromHeaders(headers: Pick<Headers, 'get'>): string {
+  const forwarded = headers.get('x-forwarded-for')
   const first = forwarded?.split(',')[0]?.trim()
-  return first || request.headers.get('x-real-ip')?.trim() || 'unknown'
+  return first || headers.get('x-real-ip')?.trim() || 'unknown'
 }
 
 export function rateLimitKey(ip: string): string {

@@ -1,5 +1,6 @@
 import type { createAdminClient } from '@/lib/supabase/admin'
 import { HOSTED_SUBDOMAIN_REWRITE } from '@/lib/hosted-page'
+import { columns } from '@/lib/supabase/columns'
 
 type AdminDb = ReturnType<typeof createAdminClient>
 
@@ -44,7 +45,7 @@ export function slugError(slug: string): 'formato' | 'reservado' | null {
 export async function isSlugTaken(db: AdminDb, slug: string, exceptEmail?: string): Promise<boolean> {
   const { data: tenant } = await db
     .from('tenants')
-    .select('id')
+    .select(columns('tenants', ['id']))
     .eq('slug', slug)
     .limit(1)
     .maybeSingle()
@@ -52,7 +53,7 @@ export async function isSlugTaken(db: AdminDb, slug: string, exceptEmail?: strin
 
   let q = db
     .from('signup_requests')
-    .select('id')
+    .select(columns('signup_requests', ['id']))
     .eq('slug', slug)
     .in('status', ['pending', 'processing'])
     .gt('expires_at', new Date().toISOString())

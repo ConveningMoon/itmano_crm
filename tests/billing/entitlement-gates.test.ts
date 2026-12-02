@@ -74,6 +74,7 @@ const PUBLISH_WHITELIST: Record<string, string> = {
 const EMAIL_WHITELIST: Record<string, string> = {
   // Correos de plataforma: no son envíos a leads del tenant ni cuentan contra su cuota.
   'src/app/api/auth/send-email/route.ts': 'hook de auth: Magic Link, correo de plataforma',
+  'src/lib/signup/send.ts': 'registro: se envía antes de que exista un tenant; lo frena el rate limit',
   'src/lib/subscriptions/notify-degradation.ts': 'aviso de plataforma al dueño del tenant',
   'src/lib/subscriptions/trial-notice.ts': 'aviso de plataforma sobre la prueba',
   // Envuelven la API de Resend; el gate vive en quien los llama.

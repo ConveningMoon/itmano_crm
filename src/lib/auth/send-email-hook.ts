@@ -85,14 +85,22 @@ function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-interface Copy {
+/** Remitente de los correos de la plataforma (acceso y registro). */
+const AUTH_EMAIL_FROM_DEFAULT = 'ITMANO <acceso@mail.itmano.com>'
+
+export function authEmailFrom(): string {
+  return process.env.AUTH_EMAIL_FROM?.trim() || AUTH_EMAIL_FROM_DEFAULT
+}
+
+/** Textos de un correo de un solo botón con el estilo de ITMANO. */
+export interface LinkEmailCopy {
   subject: string
   lead:    string
   button:  string
   note:    string
 }
 
-const COPY: Record<string, Copy> = {
+const COPY: Record<string, LinkEmailCopy> = {
   magiclink: {
     subject: 'Tu enlace de acceso a ITMANO',
     lead:    'Usa este botón para entrar al CRM. El enlace sirve una sola vez y vence en una hora.',
@@ -129,7 +137,7 @@ COPY.email = COPY.magiclink
 
 // Sin el código de 6 dígitos: el login del CRM no tiene dónde escribirlo, y
 // mostrarlo sólo confundiría.
-function render(copy: Copy, link: string): Pick<AuthEmail, 'subject' | 'html' | 'text'> {
+export function renderLinkEmail(copy: LinkEmailCopy, link: string): Pick<AuthEmail, 'subject' | 'html' | 'text'> {
   const html = `<!doctype html><html lang="es"><body style="margin:0;padding:24px;background:#f6f5f2;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a1a1a">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:12px;padding:32px">
@@ -165,15 +173,15 @@ export function buildAuthEmails(p: SendEmailHookPayload): AuthEmail[] {
     const hashNew = p.email_data.token_hash_new || null
     if (newEmail && hashNew) {
       return [
-        { to: p.user.email, ...render(COPY.email_change_current, link(hashNew)) },
-        { to: newEmail,     ...render(COPY.email_change_new, link(p.email_data.token_hash)) },
+        { to: p.user.email, ...renderLinkEmail(COPY.email_change_current, link(hashNew)) },
+        { to: newEmail,     ...renderLinkEmail(COPY.email_change_new, link(p.email_data.token_hash)) },
       ]
     }
     // Un solo correo (secure change desactivado): a la dirección nueva.
-    return [{ to: newEmail ?? p.user.email, ...render(COPY.email_change_new, link(p.email_data.token_hash)) }]
+    return [{ to: newEmail ?? p.user.email, ...renderLinkEmail(COPY.email_change_new, link(p.email_data.token_hash)) }]
   }
 
-  return [{ to: p.user.email, ...render(COPY[action] ?? COPY.magiclink, link(p.email_data.token_hash)) }]
+  return [{ to: p.user.email, ...renderLinkEmail(COPY[action] ?? COPY.magiclink, link(p.email_data.token_hash)) }]
 }
 
 /** "v1,whsec_…" (como lo da el panel de Supabase) → "whsec_…" (lo que espera svix). */

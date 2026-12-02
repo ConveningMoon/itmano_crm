@@ -3,7 +3,7 @@ import { Webhook } from 'svix'
 import { withHeartbeat } from '@/lib/ops/heartbeat'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { resendForAccount } from '@/lib/resend'
-import { buildAuthEmails, hookSecretForSvix, type SendEmailHookPayload } from '@/lib/auth/send-email-hook'
+import { authEmailFrom, buildAuthEmails, hookSecretForSvix, type SendEmailHookPayload } from '@/lib/auth/send-email-hook'
 import { quotaErrorKind } from '@/lib/email/quota'
 
 // Send Email Hook de Supabase Auth (fase 3 del plan SaaS). Supabase llama aquí
@@ -18,8 +18,6 @@ import { quotaErrorKind } from '@/lib/email/quota'
 //
 // Los correos salen SIEMPRE por la cuenta de Resend de ITMANO: son de la
 // plataforma, no de un tenant, y su cuota es la que se vigila en el panel.
-
-const AUTH_EMAIL_FROM_DEFAULT = 'ITMANO <acceso@mail.itmano.com>'
 
 function hookError(status: number, message: string) {
   return NextResponse.json({ error: { http_code: status, message } }, { status })
@@ -63,7 +61,7 @@ async function handler(request: Request): Promise<Response> {
     return NextResponse.json({})
   }
 
-  const from = process.env.AUTH_EMAIL_FROM?.trim() || AUTH_EMAIL_FROM_DEFAULT
+  const from = authEmailFrom()
   const client = resendForAccount('itmano')
   for (const [i, email] of emails.entries()) {
     // Idempotente por entrega del hook: un reintento de Supabase con el mismo

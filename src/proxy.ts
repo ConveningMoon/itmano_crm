@@ -29,7 +29,8 @@ const SEO_FILES = new Set(['/sitemap.xml'])
 // The matcher (below) excludes ALL /api routes — each has its own auth (cron/
 // webhook secrets, Resend signature, or self-guard via getCurrentTenantContext) —
 // plus the public marketing routes (`/` landing, /planes, /terminos,
-// /privacidad, /reembolsos), /pago (enlace de pago de Paddle), /login, /auth/*,
+// /privacidad, /reembolsos), /pago (enlace de pago de Paddle), /registro
+// (registro autoservicio, fase 8), /login, /auth/*,
 // /unsubscribe, the three hosted
 // prefixes (hp/, web/, nl/) and static assets. sitemap.xml DOES enter the
 // matcher (it needs the host rewrite above to reach /nl on news.itmano.com)
@@ -103,7 +104,7 @@ export async function proxy(request: NextRequest) {
 export const config = {
   // Run on every page EXCEPT: the root landing (`.+` instead of `.*` leaves `/`
   // unmatched), all /api routes (own auth), /login, /auth/*, /unsubscribe, the
-  // legal pages, and static assets. Mirrored by tests/auth/middleware-matcher.test.ts.
+  // legal pages, /registro (signup, fase 8) and static assets. Mirrored by tests/auth/middleware-matcher.test.ts.
 //
 // `js` está en la lista de extensiones por una razón concreta: /intake.js es el
 // script de medición que las landings EXTERNAS cargan desde aquí. Sin excluirlo,
@@ -123,6 +124,6 @@ export const config = {
 // matcher para que el rewrite por host lo mande a /nl en news.itmano.com; ver
 // SEO_FILES arriba para su exención del guard de auth.
   matcher: [
-    '/((?!api|_next/static|_next/image|favicon.ico|login|auth|unsubscribe|planes|terminos|privacidad|reembolsos|pago|hp/|web/|nl/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|css|txt|mp4|webm)$).+)',
+    '/((?!api|_next/static|_next/image|favicon.ico|login|auth|unsubscribe|planes|terminos|privacidad|reembolsos|pago|registro|hp/|web/|nl/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|js|css|txt|mp4|webm)$).+)',
   ],
 }

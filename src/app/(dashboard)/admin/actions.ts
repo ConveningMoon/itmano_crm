@@ -76,7 +76,9 @@ export async function exitToHub(): Promise<void> {
 
 const CreateTenantSchema = z.object({
   name:         z.string().trim().min(1, 'El nombre es obligatorio').max(100),
-  slug:         z.string().trim().min(1).max(60)
+  slug:         z.string().trim()
+                  .min(SLUG_MIN, `El slug debe tener entre ${SLUG_MIN} y ${SLUG_MAX} caracteres.`)
+                  .max(SLUG_MAX, `El slug debe tener entre ${SLUG_MIN} y ${SLUG_MAX} caracteres.`)
                   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'El slug debe ser kebab-case (minúsculas, números y guiones)'),
   primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color inválido (formato #RRGGBB)').optional(),
   plan:         z.enum(['esencial', 'growth', 'partner']).default('esencial'),
