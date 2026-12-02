@@ -45,6 +45,16 @@ describe('tabla de precios', () => {
   })
 })
 
+describe('tabla de precios en pantallas angostas', () => {
+  it('los botones Elegir también van en un bloque fuera de la tabla que se desplaza', () => {
+    const before = PRICING.split('className="pl-table-wrap"')[0]
+    expect(before).toContain('className="pl-cta-stack"')
+    expect(before).toContain('Elegir {PLANS[key].label}')
+    expect(PRICING.match(/href=\{registroHref\(key\)\}/g)).toHaveLength(2)
+    expect(PLANES).toMatch(/@media \(max-width: 720px\)[^}]*\.pl-cta-stack \{ display: flex/)
+  })
+})
+
 describe('login y términos', () => {
   it('el login ofrece crear una cuenta', () => {
     expect(LOGIN).toContain('href="/registro"')

@@ -47,7 +47,10 @@ async function openSession(email: string, userId: string): Promise<void> {
   if (error || !data.session) throw new Error(`verifyOtp: ${error?.message ?? 'sin sesión'}`)
   if (data.session.user.id !== userId) {
     // `local`: cierra sólo la sesión recién abierta, no las demás de esa persona.
-    await supabase.auth.signOut({ scope: 'local' })
+    const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+    if (signOutError) {
+      console.error(JSON.stringify({ service: 'signup', error: 'signout_failed', step: 'owner_mismatch', detail: signOutError.message.slice(0, 500) }))
+    }
     throw new Error('verifyOtp: la sesión es de otro usuario')
   }
 }

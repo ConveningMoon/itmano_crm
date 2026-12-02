@@ -102,6 +102,12 @@ export default function PlanesPage() {
           padding-top: 10px; padding-bottom: 10px;
         }
         .pl-plan-name { font-size: 14px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+        .pl-cta-stack { display: none; }
+        @media (max-width: 720px) {
+          .pl-cta-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+          .pl-cta-stack .btn-cta { justify-content: center; text-align: center; }
+          .pl-table tfoot { display: none; }
+        }
         .pl-plan-price { font-size: 13px; color: var(--text-secondary); font-weight: 400; margin-top: 4px; }
       `}</style>
 

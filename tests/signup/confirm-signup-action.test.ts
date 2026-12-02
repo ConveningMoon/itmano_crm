@@ -87,6 +87,14 @@ describe('confirmSignup', () => {
     expect(h.signOut).toHaveBeenCalledWith({ scope: 'local' })
   })
 
+  it('si cerrar la sesión ajena falla, lo registra y createSession sigue lanzando', async () => {
+    h.verifyOtp.mockResolvedValue({ data: { session: { user: { id: 'otro' } } }, error: null })
+    h.signOut.mockResolvedValueOnce({ error: { message: 'boom' } } as never)
+    await confirmSignup('t').catch(() => {})
+    await expect(h.core.mock.calls[0][1].createSession('ana@example.com', 'u1')).rejects.toThrow('otro usuario')
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining('signout_failed'))
+  })
+
   it('el aviso de Telegram se envía después de responder', async () => {
     await confirmSignup('t').catch(() => {})
     await h.core.mock.calls[0][1].notify('texto')

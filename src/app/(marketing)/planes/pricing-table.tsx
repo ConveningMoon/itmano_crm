@@ -12,6 +12,8 @@ import { BILLING_CYCLE_LABELS, type BillingCycle } from '@/lib/subscriptions'
 // el ciclo, así que no hace falta duplicarlo.
 export function PricingTable({ children }: { children: React.ReactNode }) {
   const [cycle, setCycle] = useState<BillingCycle>('month')
+  const registroHref = (key: (typeof PLAN_ORDER)[number]) =>
+    `/registro?plan=${key}&ciclo=${cycle === 'year' ? 'anual' : 'mensual'}`
 
   return (
     <>
@@ -43,6 +45,20 @@ export function PricingTable({ children }: { children: React.ReactNode }) {
             </button>
           ))}
         </div>
+      </div>
+
+      {/* En pantallas angostas la tabla se desplaza de lado y su pie queda fuera
+          de vista: los mismos botones van aquí, sin desplazamiento. */}
+      <div className="pl-cta-stack">
+        {PLAN_ORDER.map(key => (
+          <Link
+            key={key}
+            href={registroHref(key)}
+            className={`${PLANS[key].highlighted ? 'mk-btn-gold' : 'mk-btn-ghost'} btn-cta`}
+          >
+            Elegir {PLANS[key].label}
+          </Link>
+        ))}
       </div>
 
       <div className="pl-table-wrap">
@@ -77,7 +93,7 @@ export function PricingTable({ children }: { children: React.ReactNode }) {
               {PLAN_ORDER.map(key => (
                 <td key={key} style={{ textAlign: 'center', padding: '16px 8px' }}>
                   <Link
-                    href={`/registro?plan=${key}&ciclo=${cycle === 'year' ? 'anual' : 'mensual'}`}
+                    href={registroHref(key)}
                     className={`${PLANS[key].highlighted ? 'mk-btn-gold' : 'mk-btn-ghost'} btn-cta`}
                   >
                     Elegir {PLANS[key].label}
