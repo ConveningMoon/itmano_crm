@@ -14,6 +14,9 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   'www', 'app', 'api', 'admin', 'mail', 'lm', 'events', 'forms', 'properties',
   'news', 'itmano', 'registro', 'login', 'auth', 'pago', 'planes', 'soporte',
   'help', 'ayuda', 'static', 'assets',
+  // Rutas que src/proxy.ts deja pasar sin reescribir: en lm.itmano.com la primera
+  // parte del path es el slug, y la página alojada del tenant no se serviría.
+  'web', 'hp', 'nl', 'terminos', 'privacidad', 'reembolsos', 'unsubscribe',
   ...Object.keys(HOSTED_SUBDOMAIN_REWRITE),
 ])
 

@@ -18,7 +18,23 @@ export interface ProvisionTenantInput {
 
 export type ProvisionTenantResult =
   | { ok: true; tenantId: string }
-  | { ok: false; error: 'slug_taken' | 'unknown'; message: string }
+  | {
+      ok: false
+      error: 'slug_taken' | 'unknown'
+      message: string
+      /** La base respondió que falló: no se creó nada. false = no se sabe. */
+      definite: boolean
+    }
+
+// Un SQLSTATE es respuesta de Postgres: la transacción abortó. Se exige su forma
+// porque un corte de red también trae `code` (ECONNRESET, EPIPE).
+const SQLSTATE = /^(?:[0-9][0-9A-Z]|F0|HV|P0|XX)[0-9A-Z]{3}$/
+// Conexión caída, servidor apagándose o commit sin confirmar: pudo aplicarse.
+const AMBIGUOUS_SQLSTATE = /^(?:08|57P|40003)/
+
+function isDefiniteFailure(code: string | undefined): boolean {
+  return !!code && SQLSTATE.test(code) && !AMBIGUOUS_SQLSTATE.test(code)
+}
 
 /**
  * Alta atómica de un tenant (tenant, suscripción, etiquetas y, si se indica,
@@ -45,6 +61,7 @@ export async function provisionTenant(db: AdminDb, input: ProvisionTenantInput):
       ok: false,
       error: error.message.includes('slug_taken') ? 'slug_taken' : 'unknown',
       message: error.message,
+      definite: isDefiniteFailure(error.code),
     }
   }
   return { ok: true, tenantId: data as string }

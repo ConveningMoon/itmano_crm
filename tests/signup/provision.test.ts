@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { provisionTenant } from '@/lib/tenants/provision'
 import { TRIAL } from '@/lib/plans'
 
-function dbWith(result: { data: unknown; error: { message: string } | null }) {
+function dbWith(result: { data: unknown; error: { message: string; code?: string } | null }) {
   const rpc = vi.fn().mockResolvedValue(result)
   return { db: { rpc } as never, rpc }
 }
@@ -36,6 +36,16 @@ describe('provisionTenant', () => {
     const { db } = dbWith({ data: null, error: { message: 'slug_taken: tenant-x' } })
     const res = await provisionTenant(db, { name: 'X', slug: 'x-y', plan: 'esencial', startTrial: true })
     expect(res).toMatchObject({ ok: false, error: 'slug_taken' })
+  })
+
+  it.each([
+    ['P0001', true], ['23505', true], ['40P01', true], ['XX000', true],
+    ['', false], [undefined, false], ['ECONNRESET', false], ['EPIPE', false], ['PGRST003', false],
+    ['08006', false], ['57P01', false], ['40003', false],
+  ])('código %s → fallo definitivo: %s', async (code, definite) => {
+    const { db } = dbWith({ data: null, error: { message: 'boom', code } })
+    const res = await provisionTenant(db, { name: 'X', slug: 'x-y', plan: 'esencial', startTrial: true })
+    expect(res).toMatchObject({ ok: false, definite })
   })
 
   it('mapea otros errores a unknown', async () => {

@@ -42,11 +42,12 @@ describe.skipIf(!URL || !KEY || !ANON)('fase 8: registro autoservicio', () => {
     ...extra,
   })
 
-  async function crearSolicitud(slug: string): Promise<string> {
+  async function crearSolicitud(slug: string, status = 'processing'): Promise<string> {
     const { data, error } = await admin.from('signup_requests').insert({
       email: email('solicitud'),
       business_name: `Negocio ${slug}`,
       slug,
+      status,
       plan: 'growth',
       billing_cycle: 'month',
       token_hash: `${PREFIJO}-${slug}`,
@@ -160,6 +161,65 @@ describe.skipIf(!URL || !KEY || !ANON)('fase 8: registro autoservicio', () => {
     expect(tiene).toBe(true)
     const { data: userId } = await admin.rpc('auth_user_id_by_email', { p_email: email('owner').toUpperCase() })
     expect(userId).toBe(u.user!.id)
+  })
+
+  it.each(['pending', 'failed', 'consumed'])(
+    'una solicitud %s no se puede consumir: error y sin tenant', async estado => {
+      const id = idTenant(`estado-${estado}`)
+      tenants.push(id)
+      const solicitud = await crearSolicitud(id, estado)
+      const { error } = await admin.rpc('provision_tenant', params(id, { p_signup_request_id: solicitud }))
+      expect(error?.message).toContain('signup_request_not_processing')
+      expect(error?.code).toBe('P0001')
+
+      expect((await admin.from('tenants').select('id').eq('id', id)).data).toEqual([])
+      const { data: sol } = await admin.from('signup_requests')
+        .select('status, tenant_id, consumed_at').eq('id', solicitud).single()
+      expect(sol).toEqual({ status: estado, tenant_id: null, consumed_at: null })
+    },
+  )
+
+  it('una solicitud inexistente falla y no crea el tenant', async () => {
+    const id = idTenant('sin-solicitud')
+    tenants.push(id)
+    const { error } = await admin.rpc('provision_tenant', params(id, { p_signup_request_id: crypto.randomUUID() }))
+    expect(error?.message).toContain('signup_request_not_processing')
+    expect((await admin.from('tenants').select('id').eq('id', id)).data).toEqual([])
+  })
+
+  it('si el alta falla después de reclamar, la solicitud vuelve a processing', async () => {
+    const id = idTenant('reclamo')
+    tenants.push(id)
+    expect((await admin.rpc('provision_tenant', params(id))).error?.message).toBeUndefined()
+
+    const solicitud = await crearSolicitud(idTenant('reclamo2'))
+    const { error } = await admin.rpc('provision_tenant', params(id, { p_signup_request_id: solicitud }))
+    expect(error?.message).toContain('slug_taken')
+    const { data: sol } = await admin.from('signup_requests')
+      .select('status, tenant_id, consumed_at').eq('id', solicitud).single()
+    expect(sol).toEqual({ status: 'processing', tenant_id: null, consumed_at: null })
+  })
+
+  it('cerrar la solicitud como fallida y dar el alta a la vez: sólo gana una', async () => {
+    for (let i = 0; i < 5; i++) {
+      const id = idTenant(`carrera${i}`)
+      tenants.push(id)
+      const solicitud = await crearSolicitud(id)
+      const [alta, cierre] = await Promise.all([
+        admin.rpc('provision_tenant', params(id, { p_signup_request_id: solicitud })),
+        admin.from('signup_requests').update({ status: 'failed' })
+          .eq('id', solicitud).eq('status', 'processing').select('id').maybeSingle(),
+      ])
+      expect(cierre.error).toBeNull()
+      const { data: t } = await admin.from('tenants').select('id').eq('id', id)
+      if (cierre.data) {
+        expect(alta.error?.message).toContain('signup_request_not_processing')
+        expect(t).toEqual([])
+      } else {
+        expect(alta.error).toBeNull()
+        expect(t).toEqual([{ id }])
+      }
+    }
   })
 
   it('slug duplicado falla con slug_taken y no deja tenant parcial', async () => {

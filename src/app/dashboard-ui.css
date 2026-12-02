@@ -2411,12 +2411,22 @@ select option { background: var(--bg-elevated); color: var(--text-primary); }
 }
 .pago-heading {
   grid-area: heading;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
   margin: 8px 0 0;
+}
+.pago-heading h1 {
+  margin: 0;
   font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
 }
+.pago-skip { font-size: 13px; color: var(--gold-2); text-decoration: underline; text-underline-offset: 2px; }
+.pago-skip:hover { color: var(--gold-1); }
 .pago-panel {
   min-width: 0;
   background: var(--bg-surface);

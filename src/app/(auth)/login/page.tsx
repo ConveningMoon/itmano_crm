@@ -17,6 +17,8 @@ const NO_ACCESS_MSG = 'Este correo no tiene acceso a la plataforma. Si crees que
 function messageForErrorParam(code: string | null): string | null {
   switch (code) {
     case 'sin-acceso':            return NO_ACCESS_MSG
+    // Alta en /registro/confirmar: la cuenta quedó creada y falló abrir la sesión.
+    case 'cuenta-creada':         return 'Tu cuenta ya está creada, pero no pudimos iniciar tu sesión. Escribe tu correo y te enviamos un enlace para entrar.'
     case 'auth_callback_failed':  return 'No pudimos validar tu enlace de acceso. Solicita uno nuevo.'
     default:                      return null
   }

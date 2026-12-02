@@ -28,6 +28,11 @@ describe('slugError', () => {
       expect(RESERVED_SLUGS.has(sub)).toBe(true)
     }
   })
+  it.each(['web', 'hp', 'nl', 'terminos', 'privacidad', 'reembolsos', 'unsubscribe'])(
+    '%s es reservado: el proxy no reescribiría sus páginas alojadas', slug => {
+      expect(slugError(slug)).toBe('reservado')
+    },
+  )
   it('acepta un slug válido', () => {
     expect(slugError('mi-equipo')).toBeNull()
   })

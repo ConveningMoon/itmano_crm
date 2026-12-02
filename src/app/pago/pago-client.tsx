@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { getPaddleInstance, initializePaddle, type CheckoutSettings, type PaddleEventData } from '@paddle/paddle-js'
 import { Skeleton } from '@/components/ui/skeleton'
 import { buildOrderSummary, type OrderSummary } from '@/lib/paddle/checkout-summary'
+import { pagoOrigin } from './origin'
 
 // Checkout inline de Paddle con el diseño del CRM (fase 5 del plan SaaS).
 //
@@ -17,7 +18,9 @@ import { buildOrderSummary, type OrderSummary } from '@/lib/paddle/checkout-summ
 //
 // "Pagar ahora" de Configuración → Suscripción crea la transacción en el
 // servidor y navega aquí con `&desde=crm`: al completar el pago se vuelve sola
-// a Configuración. Desde un correo se queda en la confirmación.
+// a Configuración. El registro llega con `&desde=registro`: vuelve al dashboard
+// y, mientras no pague, puede seguir con la prueba. Desde un correo se queda en
+// la confirmación. Los destinos están en origin.ts.
 //
 // Es pública a propósito: quien abre el enlace desde un correo puede no tener
 // sesión. El client token es público por diseño (sólo abre checkouts).
@@ -38,9 +41,9 @@ const MENSAJES: Record<Exclude<Estado, 'cargando' | 'abierto'>, { titulo: string
 
 const TOKEN = process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN ?? ''
 const FRAME_CLASS = 'pago-paddle-frame'
-const VOLVER_A = '/settings?tab=cuenta'
 // Margen para que el webhook escriba la suscripción antes de volver al CRM.
 const ESPERA_VOLVER_MS = 3_000
+const SEGUIR_CON_PRUEBA = 'Seguir con la prueba gratis'
 
 const CHECKOUT_SETTINGS: CheckoutSettings = {
   displayMode:        'inline',
@@ -63,10 +66,13 @@ export function PagoClient() {
   const query = useSyncExternalStore(sinSuscripcion, leerQuery, enServidor)
   const params = query === undefined ? null : new URLSearchParams(query)
   const txn = params ? params.get('_ptxn') : undefined
-  const desdeCrm = params?.get('desde') === 'crm'
+  const origen = pagoOrigin(params?.get('desde') ?? null)
 
   const [estadoPaddle, setEstado] = useState<Estado>('cargando')
   const [resumen, setResumen] = useState<OrderSummary | null>(null)
+
+  const { volverA } = origen
+  const vuelveSola = origen.volviendo !== null
 
   // Paddle.js guarda el eventCallback del primer initialize y sólo lo cambia
   // con Update: el callback estable lee el manejador vigente de este ref.
@@ -122,22 +128,25 @@ export function PagoClient() {
   }, [txn])
 
   useEffect(() => {
-    if (estado !== 'completado' || !desdeCrm) return
-    const t = setTimeout(() => router.replace(VOLVER_A), ESPERA_VOLVER_MS)
+    if (estado !== 'completado' || !vuelveSola) return
+    const t = setTimeout(() => router.replace(volverA), ESPERA_VOLVER_MS)
     return () => clearTimeout(t)
-  }, [estado, desdeCrm, router])
+  }, [estado, vuelveSola, volverA, router])
 
   if (estado === 'sin_enlace' || estado === 'completado' || estado === 'error') {
     const m = MENSAJES[estado]
-    const volviendo = estado === 'completado' && desdeCrm
+    const volviendo = estado === 'completado' && vuelveSola
+    const sinPagar = estado !== 'completado' && origen.seguirConPrueba
     return (
       <div className="pago-card" role="status" aria-live="polite">
         <h1 className="pago-title">{m.titulo}</h1>
-        <p className="pago-text">{volviendo ? 'Gracias. Te llevamos de vuelta a Configuración…' : m.texto}</p>
-        {estado !== 'error' && (
-          <a className="btn btn-primary" href={VOLVER_A}>
+        <p className="pago-text">{volviendo ? origen.volviendo : m.texto}</p>
+        {sinPagar ? (
+          <a className="btn btn-primary" href={sinPagar}>{SEGUIR_CON_PRUEBA}</a>
+        ) : estado !== 'error' && (
+          <a className="btn btn-primary" href={volverA}>
             {volviendo && <span className="loading-spinner" aria-hidden="true" />}
-            Ir a Configuración
+            {origen.etiqueta}
           </a>
         )}
       </div>
@@ -147,7 +156,12 @@ export function PagoClient() {
   const cargando = estado === 'cargando'
   return (
     <div className="pago-layout">
-      <h1 className="pago-heading">Completa tu pago</h1>
+      <div className="pago-heading">
+        <h1>Completa tu pago</h1>
+        {origen.seguirConPrueba && (
+          <a className="pago-skip" href={origen.seguirConPrueba}>{SEGUIR_CON_PRUEBA}</a>
+        )}
+      </div>
       <ResumenPedido resumen={resumen} />
 
       <section className="pago-panel pago-checkout" aria-label="Datos de pago" aria-busy={cargando}>
