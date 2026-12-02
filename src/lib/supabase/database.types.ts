@@ -2950,6 +2950,68 @@ export type Database = {
           },
         ]
       }
+      signup_requests: {
+        Row: {
+          billing_cycle: string | null
+          business_name: string
+          consumed_at: string | null
+          created_at: string
+          email: string
+          error: string | null
+          expires_at: string
+          id: string
+          ip_hash: string | null
+          plan: string
+          slug: string
+          status: string
+          tenant_id: string | null
+          terms_accepted_at: string
+          token_hash: string
+        }
+        Insert: {
+          billing_cycle?: string | null
+          business_name: string
+          consumed_at?: string | null
+          created_at?: string
+          email: string
+          error?: string | null
+          expires_at: string
+          id?: string
+          ip_hash?: string | null
+          plan: string
+          slug: string
+          status?: string
+          tenant_id?: string | null
+          terms_accepted_at: string
+          token_hash: string
+        }
+        Update: {
+          billing_cycle?: string | null
+          business_name?: string
+          consumed_at?: string | null
+          created_at?: string
+          email?: string
+          error?: string | null
+          expires_at?: string
+          id?: string
+          ip_hash?: string | null
+          plan?: string
+          slug?: string
+          status?: string
+          tenant_id?: string | null
+          terms_accepted_at?: string
+          token_hash?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "signup_requests_tenant_id_fkey"
+            columns: ["tenant_id"]
+            isOneToOne: false
+            referencedRelation: "tenants"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       storage_orphans: {
         Row: {
           bucket_id: string
@@ -3285,6 +3347,7 @@ export type Database = {
           name: string
           newsletter_canonical_template: string | null
           newsletter_source_domains: string[] | null
+          onboarding_dismissed_at: string | null
           pages_managed_by_itmano: boolean
           postal_address: string | null
           primary_areas: string[] | null
@@ -3317,6 +3380,7 @@ export type Database = {
           name: string
           newsletter_canonical_template?: string | null
           newsletter_source_domains?: string[] | null
+          onboarding_dismissed_at?: string | null
           pages_managed_by_itmano?: boolean
           postal_address?: string | null
           primary_areas?: string[] | null
@@ -3349,6 +3413,7 @@ export type Database = {
           name?: string
           newsletter_canonical_template?: string | null
           newsletter_source_domains?: string[] | null
+          onboarding_dismissed_at?: string | null
           pages_managed_by_itmano?: boolean
           postal_address?: string | null
           primary_areas?: string[] | null
@@ -3508,6 +3573,8 @@ export type Database = {
         Args: { p_agent_id: string; p_months?: number; p_tenant_id: string }
         Returns: Json
       }
+      auth_email_has_profile: { Args: { p_email: string }; Returns: boolean }
+      auth_user_id_by_email: { Args: { p_email: string }; Returns: string }
       channel_asks_fit_questions: {
         Args: { p_channel_type: string; p_explicit: boolean }
         Returns: boolean
@@ -3626,6 +3693,20 @@ export type Database = {
           tenant_id: string
           tenant_name: string
         }[]
+      }
+      provision_tenant: {
+        Args: {
+          p_ai_budget: number
+          p_color: string
+          p_id: string
+          p_name: string
+          p_owner_user_id?: string
+          p_plan: string
+          p_signup_request_id?: string
+          p_slug: string
+          p_trial: boolean
+        }
+        Returns: string
       }
       public_rate_limit: {
         Args: {

@@ -37,6 +37,7 @@ const CRUD = ['SELECT', 'INSERT', 'UPDATE', 'DELETE']
 // olvido.
 const SOLO_SERVICE_ROLE: Record<string, string> = {
   storage_orphans: 'fase 4: rutas de Storage de todos los tenants; sólo el cron y el panel de operación (20261130120000)',
+  signup_requests: 'fase 8: solicitudes de registro con hash de token e IP; sólo las server actions con service_role (20261202120000)',
 }
 
 // Tablas de `public` sin RLS. Vacía a propósito: AGENTS.md exige RLS en toda
