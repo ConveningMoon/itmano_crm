@@ -60,7 +60,7 @@ export const TENANT_ROW_COLUMNS = columns('tenants', [
   'pages_managed_by_itmano', 'newsletter_source_domains',
   'currency', 'commission_model', 'commission_buy', 'commission_sell',
   'budget_entry_max', 'budget_premium_min', 'primary_areas', 'secondary_areas',
-  'timezone', 'public_site_url', 'newsletter_canonical_template',
+  'timezone', 'public_site_url', 'newsletter_canonical_template', 'postal_address',
 ])
 
 export interface TenantRow {
@@ -90,6 +90,7 @@ export interface TenantRow {
   timezone:                 string | null
   public_site_url:          string | null
   newsletter_canonical_template: string | null
+  postal_address:           string | null
 }
 
 /**

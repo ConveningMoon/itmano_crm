@@ -422,5 +422,6 @@ export async function savePostalAddress(value: string): Promise<Result> {
   const { error } = await createAdminClient().from('tenants').update({ postal_address: address || null }).eq('id', ctx.tenant_id)
   if (error) return { ok: false, error: error.message }
   revalidatePath('/emails', 'layout')
+  revalidatePath('/settings')
   return { ok: true }
 }

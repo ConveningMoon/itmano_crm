@@ -966,6 +966,8 @@ export async function saveBusinessProfile(
   if (!res.ok) return res
 
   revalidatePath('/settings')
+  // Los envíos grupales leen la misma columna (postal_address).
+  revalidatePath('/emails', 'layout')
   return { ok: true }
 }
 

@@ -18,7 +18,7 @@ const AJ: BusinessProfile = {
   commissionBuy: 3, commissionSell: 3,
   budgetEntryMax: 250_000, budgetPremiumMin: 600_000,
   primaryAreas: ['Virginia Beach', 'Norfolk'], secondaryAreas: ['Chesapeake'], timezone: null,
-  publicSiteUrl: null, newsletterCanonicalTemplate: null,
+  publicSiteUrl: null, newsletterCanonicalTemplate: null, postalAddress: null,
 }
 
 describe('normalizeIntent', () => {

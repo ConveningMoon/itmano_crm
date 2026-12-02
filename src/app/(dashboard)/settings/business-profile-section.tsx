@@ -4,7 +4,7 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, AlertTriangle, AlertCircle } from 'lucide-react'
 import {
-  CURRENCY_SYMBOL, BUDGET_TIER_LABEL, moneyLocale, budgetTierFor, expectedCommission, formatMoney, missingFields,
+  CURRENCY_SYMBOL, BUDGET_TIER_LABEL, moneyLocale, budgetTierFor, expectedCommission, formatMoney, missingFields, postalAddressToSave,
   type BusinessProfile, type Currency, type CommissionModel,
 } from '@/lib/business/profile'
 import { saveBusinessProfile } from './actions'
@@ -39,6 +39,7 @@ type Draft = {
   timezone:         string
   publicSiteUrl:               string
   newsletterCanonicalTemplate: string
+  postalAddress:               string
 }
 
 function toDraft(p: BusinessProfile): Draft {
@@ -55,6 +56,7 @@ function toDraft(p: BusinessProfile): Draft {
     timezone:         p.timezone ?? '',
     publicSiteUrl:               p.publicSiteUrl ?? '',
     newsletterCanonicalTemplate: p.newsletterCanonicalTemplate ?? '',
+    postalAddress:               p.postalAddress ?? '',
   }
 }
 
@@ -77,6 +79,7 @@ function toProfile(d: Draft): BusinessProfile {
     timezone:         d.timezone || null,
     publicSiteUrl:               d.publicSiteUrl.trim() === '' ? null : d.publicSiteUrl.trim(),
     newsletterCanonicalTemplate: d.newsletterCanonicalTemplate.trim() === '' ? null : d.newsletterCanonicalTemplate.trim(),
+    postalAddress:               d.postalAddress.trim() === '' ? null : d.postalAddress.trim(),
   }
 }
 
@@ -85,6 +88,8 @@ export function BusinessProfileSection({ profile }: { profile: BusinessProfile }
   const [draft, setDraft]   = useState<Draft>(() => toDraft(profile))
   const [error, setError]   = useState<string | null>(null)
   const [saved, setSaved]   = useState(false)
+  // Dirección con la que se cargó o se guardó por última vez: sólo se reenvía si cambia.
+  const [postalBaseline, setPostalBaseline] = useState<string | null>(profile.postalAddress)
   const [isPending, start]  = useTransition()
 
   // Vista previa en vivo: el valor de estos números no se entiende leyéndolos,
@@ -107,8 +112,10 @@ export function BusinessProfileSection({ profile }: { profile: BusinessProfile }
   function guardar() {
     setError(null)
     start(async () => {
-      const res = await saveBusinessProfile(toProfile(draft))
+      const postalAddress = postalAddressToSave(draft.postalAddress, postalBaseline)
+      const res = await saveBusinessProfile({ ...toProfile(draft), postalAddress })
       if (!res.ok) { setError(res.error); return }
+      if (postalAddress !== undefined) setPostalBaseline(postalAddress)
       setSaved(true)
       router.refresh()
     })
@@ -303,6 +310,23 @@ export function BusinessProfileSection({ profile }: { profile: BusinessProfile }
               value={draft.newsletterCanonicalTemplate}
               onChange={e => set('newsletterCanonicalTemplate', e.target.value)}
               placeholder="https://tusitio.com/newsletter/{slug}"
+            />
+          </SettingsRow>
+        </SettingsCard>
+
+        <SettingsCard
+          title="Dirección postal"
+          hint="Aparece al pie de tus correos grupales."
+        >
+          <SettingsRow label="Dirección del negocio" htmlFor="bp-postal-address" hint="Obligatoria para enviar correos grupales (ley CAN-SPAM).">
+            <textarea
+              id="bp-postal-address"
+              className="settings-input settings-input-wide"
+              rows={3}
+              maxLength={300}
+              value={draft.postalAddress}
+              onChange={e => set('postalAddress', e.target.value)}
+              placeholder="Calle, ciudad, estado y código postal"
             />
           </SettingsRow>
         </SettingsCard>

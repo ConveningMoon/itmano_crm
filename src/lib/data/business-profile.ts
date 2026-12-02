@@ -12,7 +12,7 @@ import { isValidTimeZone } from '@/lib/open-houses/schedule'
 export const BUSINESS_PROFILE_COLUMNS = columns('tenants', [
   'currency', 'commission_model', 'commission_buy', 'commission_sell',
   'budget_entry_max', 'budget_premium_min', 'primary_areas', 'secondary_areas',
-  'timezone', 'public_site_url', 'newsletter_canonical_template',
+  'timezone', 'public_site_url', 'newsletter_canonical_template', 'postal_address',
 ])
 
 // Los números llegan del formulario como string. `''` es "lo dejé vacío", que
@@ -47,6 +47,9 @@ export const BusinessProfileSchema = z.object({
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'La dirección no es una URL válida.' })
     }
   }),
+  // Misma columna y mismo tope (300) que `savePostalAddress` de los envíos
+  // grupales, que exige que no esté vacía para enviar (CAN-SPAM).
+  postalAddress: z.string().trim().max(300).nullable().optional(),
   // `.nullable()` en vez del `.optional()` del borrador original: BusinessProfile
   // declara este campo `string | null` (así llega de la base cuando no está
   // configurado), y ese tipo tiene que poder pasarse tal cual a este schema sin
@@ -103,6 +106,7 @@ export function mapBusinessProfile(row: any): BusinessProfile {
     timezone:         (r.timezone ?? null) as string | null,
     publicSiteUrl:               (r.public_site_url ?? null) as string | null,
     newsletterCanonicalTemplate: (r.newsletter_canonical_template ?? null) as string | null,
+    postalAddress:               (r.postal_address ?? null) as string | null,
   }
 }
 
@@ -133,6 +137,9 @@ export async function saveBusinessProfile(
       // una sola forma de guardarlo.
       public_site_url:               p.publicSiteUrl?.trim() || null,
       newsletter_canonical_template: p.newsletterCanonicalTemplate?.trim() || null,
+      // Sólo si viene en la entrada: omitirla conserva la guardada (la edita
+      // también el editor de envíos grupales). Vacía = null, como savePostalAddress.
+      ...(p.postalAddress !== undefined ? { postal_address: p.postalAddress?.trim() || null } : {}),
     })
     .eq('id', tenantId)
 

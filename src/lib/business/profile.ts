@@ -48,6 +48,12 @@ export interface BusinessProfile {
    * `src/lib/newsletters/canonical.ts`, que es quien la interpreta.
    */
   newsletterCanonicalTemplate: string | null
+  /**
+   * Dirección postal del negocio. Sólo la usan los envíos grupales (pie del
+   * correo y requisito de CAN-SPAM). NO entra a prompts de IA ni a páginas
+   * públicas. null = sin configurar.
+   */
+  postalAddress: string | null
 }
 
 export const EMPTY_PROFILE: BusinessProfile = {
@@ -55,7 +61,17 @@ export const EMPTY_PROFILE: BusinessProfile = {
   commissionBuy: null, commissionSell: null,
   budgetEntryMax: null, budgetPremiumMin: null,
   primaryAreas: [], secondaryAreas: [], timezone: null,
-  publicSiteUrl: null, newsletterCanonicalTemplate: null,
+  publicSiteUrl: null, newsletterCanonicalTemplate: null, postalAddress: null,
+}
+
+/**
+ * Qué dirección postal enviar al guardar el perfil: `undefined` (no tocarla)
+ * si el borrador no difiere de la que se cargó, para que una pestaña vieja no
+ * pise la que se guardó desde el editor de envíos grupales.
+ */
+export function postalAddressToSave(draft: string, loaded: string | null): string | null | undefined {
+  const next = draft.trim()
+  return next === (loaded ?? '').trim() ? undefined : (next === '' ? null : next)
 }
 
 export const CURRENCY_SYMBOL: Record<Currency, string> = { USD: '$', EUR: '€' }
