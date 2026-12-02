@@ -110,7 +110,12 @@ export async function createTenant(
   }
 
   const taken = `Ya existe un tenant con el slug "${parsed.data.slug}".`
-  if (await isSlugTaken(supabase, parsed.data.slug)) return { ok: false, error: taken }
+  try {
+    if (await isSlugTaken(supabase, parsed.data.slug)) return { ok: false, error: taken }
+  } catch (e) {
+    console.error(JSON.stringify({ service: 'admin', error: 'slug_check_failed', detail: e instanceof Error ? e.message : 'unknown' }))
+    return { ok: false, error: 'No se pudo comprobar si la dirección está libre. Intenta de nuevo.' }
+  }
 
   // Alta atómica (tenant, suscripción y etiquetas) por la RPC compartida con el
   // registro autoservicio; el índice único de slug es el respaldo final.

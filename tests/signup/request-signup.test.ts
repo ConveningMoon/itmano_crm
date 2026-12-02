@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // El limitador real va a Postgres; aquí se controla su respuesta.
-const rateLimit = vi.hoisted(() => ({ allowed: true, calls: [] as [string, string, number, number][] }))
+const rateLimit = vi.hoisted(() => ({ denied: null as string | null, calls: [] as [string, string, number, number][] }))
 vi.mock('@/lib/security/public-rate-limit', () => ({
   rateLimitKey: (ip: string) => `hash:${ip}`,
   clientIpFromHeaders: (h: { get(n: string): string | null }) => h.get('x-forwarded-for') ?? 'unknown',
   checkKeyedRateLimit: vi.fn(async (key: string, bucket: string, limit: number, windowS: number) => {
     rateLimit.calls.push([key, bucket, limit, windowS])
-    return rateLimit.allowed
+    return bucket !== rateLimit.denied
   }),
 }))
 
@@ -22,12 +22,13 @@ type Row = Record<string, unknown>
  * select/eq/neq/in/gt/limit/maybeSingle, delete y insert, y la RPC
  * `auth_email_has_profile`.
  */
-function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; insertError?: string; rpcError?: string } = {}) {
+function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; insertError?: string; rpcError?: string; selectError?: string } = {}) {
   const tables: Record<string, Row[]> = {
     tenants: [...(opts.tenants ?? [])],
     signup_requests: [...(opts.requests ?? [])],
   }
   const ops: string[] = []
+  const reads: string[] = []
 
   function from(table: string) {
     const filters: ((r: Row) => boolean)[] = []
@@ -41,7 +42,11 @@ function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; 
       in: (c: string, vs: unknown[]) => { filters.push(r => vs.includes(r[c])); return b },
       gt: (c: string, v: string) => { filters.push(r => String(r[c]) > v); return b },
       limit: () => b,
-      maybeSingle: async () => ({ data: matching()[0] ?? null, error: null }),
+      maybeSingle: async () => {
+        reads.push(table)
+        if (opts.selectError) return { data: null, error: { message: opts.selectError } }
+        return { data: matching()[0] ?? null, error: null }
+      },
       insert: async (row: Row) => {
         ops.push(`insert:${table}`)
         if (opts.insertError) return { error: { message: opts.insertError } }
@@ -67,7 +72,7 @@ function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; 
     return { data: (opts.profiles ?? []).includes(args.p_email), error: null }
   })
 
-  return { db: { from, rpc } as never, tables, ops, rpc }
+  return { db: { from, rpc } as never, tables, ops, reads, rpc }
 }
 
 function sender() {
@@ -94,7 +99,7 @@ function tokenFrom(e: SignupEmail): string {
 }
 
 beforeEach(() => {
-  rateLimit.allowed = true
+  rateLimit.denied = null
   rateLimit.calls = []
 })
 
@@ -160,45 +165,84 @@ describe('handleSignupRequest — validación', () => {
   })
 })
 
+const denied = (bucket: string) => { rateLimit.denied = bucket }
+const buckets = () => rateLimit.calls.map(c => c[1])
+
 describe('handleSignupRequest — rate limit', () => {
-  it('agotado → error genérico, sin insertar ni enviar', async () => {
-    rateLimit.allowed = false
-    const { db, ops } = fakeDb()
+  it.each([
+    ['nombre corto', { businessName: 'A' }],
+    ['email inválido', { email: 'no-es-email' }],
+    ['email desechable', { email: 'x@mailinator.com' }],
+    ['slug reservado', { slug: 'registro' }],
+    ['términos sin aceptar', { acceptTerms: false }],
+  ])('formulario inválido (%s) → no llama a ningún limitador ni a la base', async (_caso, cambio) => {
+    const { db, reads, rpc } = fakeDb()
+    const { send } = sender()
+    const res = await handleSignupRequest({ ...valid, ...cambio }, { ip: '1.1.1.1', db, send, now: NOW })
+    expect(res.ok === false && res.fieldErrors).toBeTruthy()
+    expect(rateLimit.calls).toEqual([])
+    expect(reads).toEqual([])
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it('slug ocupado → sólo gasta signup-check (30/hora por IP)', async () => {
+    const { db } = fakeDb({ tenants: [{ id: 'tenant-equipo-sol', slug: 'equipo-sol' }] })
     const { send } = sender()
     const res = await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
     expect(res.ok).toBe(false)
-    expect(res.ok === false && res.error).toBeTruthy()
+    expect(rateLimit.calls).toEqual([['1.1.1.1', 'signup-check', 30, 3600]])
+  })
+
+  it('signup-check agotado → error, sin consultar el slug ni el perfil', async () => {
+    denied('signup-check')
+    const { db, reads, rpc, ops } = fakeDb()
+    const { send } = sender()
+    const res = await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
+    expect(res).toMatchObject({ ok: false, error: expect.any(String) })
+    expect(reads).toEqual([])
+    expect(rpc).not.toHaveBeenCalled()
     expect(ops).toEqual([])
+    expect(send).not.toHaveBeenCalled()
+    expect(buckets()).toEqual(['signup-check'])
+  })
+
+  it('un envío gasta signup-check, signup-ip (5/hora) y signup-email (3/hora), en ese orden', async () => {
+    const { db } = fakeDb()
+    const { send } = sender()
+    await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
+    expect(rateLimit.calls).toEqual([
+      ['1.1.1.1', 'signup-check', 30, 3600],
+      ['1.1.1.1', 'signup-ip', 5, 3600],
+      ['ana@example.com', 'signup-email', 3, 3600],
+    ])
+  })
+
+  // Con y sin cuenta: el límite tampoco puede revelar quién está registrado.
+  it.each([
+    ['signup-ip', []], ['signup-ip', ['ana@example.com']],
+    ['signup-email', []], ['signup-email', ['ana@example.com']],
+  ])('%s agotado (perfiles: %j) → error, sin insertar, sin enviar y sin tocar la solicitud vigente', async (bucket, profiles) => {
+    denied(bucket)
+    const previa = { id: 'r1', email: 'ana@example.com', slug: 'equipo-sol', status: 'pending', expires_at: '2999-01-01T00:00:00.000Z' }
+    const { db, ops, tables } = fakeDb({ profiles, requests: [previa] })
+    const { send } = sender()
+    const res = await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
+    expect(res).toEqual({ ok: false, error: expect.stringContaining('demasiados intentos') })
+    expect(ops).toEqual([])
+    expect(tables.signup_requests).toEqual([previa])
     expect(send).not.toHaveBeenCalled()
   })
 
-  it('usa los buckets signup-ip (5/hora) y signup-email (3/hora)', async () => {
+  it('con signup-ip agotado no gasta intentos del correo', async () => {
+    denied('signup-ip')
     const { db } = fakeDb()
     const { send } = sender()
     await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
-    expect(rateLimit.calls).toContainEqual(['1.1.1.1', 'signup-ip', 5, 3600])
-    expect(rateLimit.calls).toContainEqual(['ana@example.com', 'signup-email', 3, 3600])
+    expect(buckets()).toEqual(['signup-check', 'signup-ip'])
   })
 })
 
-describe('handleSignupRequest — orden y entradas hostiles', () => {
-  it('el rate limit corre antes que la validación', async () => {
-    rateLimit.allowed = false
-    const { db } = fakeDb()
-    const { send } = sender()
-    const res = await handleSignupRequest({ ...valid, businessName: '' }, { ip: '1.1.1.1', db, send, now: NOW })
-    expect(res).toMatchObject({ ok: false, error: expect.any(String) })
-    expect(res.ok === false && res.fieldErrors).toBeFalsy()
-  })
-
-  it('con la IP agotada no gasta intentos del correo', async () => {
-    rateLimit.allowed = false
-    const { db } = fakeDb()
-    const { send } = sender()
-    await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
-    expect(rateLimit.calls.map(c => c[1])).toEqual(['signup-ip'])
-  })
-
+describe('handleSignupRequest — entradas hostiles', () => {
   it.each([null, undefined, 'texto', 42, {}, { email: 7 }])('entrada malformada %j → rechazo sin excepción', async (input) => {
     const { db, ops } = fakeDb()
     const { send } = sender()
@@ -302,6 +346,20 @@ describe('handleSignupRequest — envío', () => {
     expect(res.ok === false && res.error).toBeTruthy()
     expect(JSON.stringify(res)).not.toContain('duplicate key')
     expect(send).not.toHaveBeenCalled()
+    expect(err.mock.calls.some(c => String(c[0]).includes('"service":"signup"'))).toBe(true)
+    err.mockRestore()
+  })
+
+  it('fallo al comprobar el slug → mensaje genérico con log, sin gastar envíos', async () => {
+    const { db, ops } = fakeDb({ selectError: 'connection terminated' })
+    const { send } = sender()
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
+    expect(res).toMatchObject({ ok: false, error: expect.any(String) })
+    expect(JSON.stringify(res)).not.toContain('connection terminated')
+    expect(ops).toEqual([])
+    expect(send).not.toHaveBeenCalled()
+    expect(buckets()).toEqual(['signup-check'])
     expect(err.mock.calls.some(c => String(c[0]).includes('"service":"signup"'))).toBe(true)
     err.mockRestore()
   })

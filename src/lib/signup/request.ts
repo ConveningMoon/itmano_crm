@@ -14,7 +14,10 @@ import { newSignupToken } from './token'
 // /registro salvo BotID, que vive en la Server Action: así se prueba con la
 // base y el envío simulados.
 //
-// Orden del spec: rate limit, validación, desechables, slug, perfil, solicitud.
+// Orden: formato (zod, reservados, desechables) sin base ni límites → límite de
+// comprobaciones por IP → slug y perfil → límites de envío por IP y por correo →
+// solicitud y correo. Un error de formato o una dirección ocupada no gastan los
+// envíos por hora de una persona real.
 //
 // Tras pasar la validación la respuesta es la misma tenga o no cuenta el
 // correo: no se revela quién está registrado.
@@ -23,6 +26,9 @@ type AdminDb = ReturnType<typeof createAdminClient>
 
 const REQUEST_TTL_MS = 24 * 60 * 60 * 1000
 const RATE_WINDOW_S = 60 * 60
+/** Comprobaciones de dirección por IP: acota las consultas a la base. */
+const CHECK_LIMIT = 30
+/** Correos de registro por IP y por destinatario. */
 const IP_LIMIT = 5
 const EMAIL_LIMIT = 3
 
@@ -99,12 +105,6 @@ function fieldErrorsOf(error: z.ZodError): Partial<Record<keyof SignupInput, str
   return out
 }
 
-/** El correo tal como llega, normalizado: el límite por correo corre antes que zod. */
-function rawEmailOf(input: unknown): string | null {
-  const email = (input as { email?: unknown } | null | undefined)?.email
-  return typeof email === 'string' && email.trim() ? normalizeEmail(email) : null
-}
-
 function logFailure(step: string, detail: string): SignupResult {
   console.error(JSON.stringify({ service: 'signup', error: step, detail: detail.slice(0, 500) }))
   return { ok: false, error: SIGNUP_GENERIC_ERROR }
@@ -114,16 +114,6 @@ export async function handleSignupRequest(
   input: unknown,
   ctx: { ip: string; db: AdminDb; send: SendFn; now?: Date },
 ): Promise<SignupResult> {
-  // Primero la IP: un bucle desde una sola IP no agota los intentos del correo
-  // que escriba.
-  if (!(await checkKeyedRateLimit(ctx.ip, 'signup-ip', IP_LIMIT, RATE_WINDOW_S))) {
-    return { ok: false, error: RATE_LIMITED_ERROR }
-  }
-  const rawEmail = rawEmailOf(input)
-  if (rawEmail && !(await checkKeyedRateLimit(rawEmail, 'signup-email', EMAIL_LIMIT, RATE_WINDOW_S))) {
-    return { ok: false, error: RATE_LIMITED_ERROR }
-  }
-
   const parsed = SignupSchema.safeParse(input)
   if (!parsed.success) return { ok: false, fieldErrors: fieldErrorsOf(parsed.error) }
   const data = parsed.data
@@ -132,12 +122,29 @@ export async function handleSignupRequest(
     return { ok: false, fieldErrors: { email: 'Usa un correo permanente: no aceptamos correos temporales.' } }
   }
 
-  const [slugTaken, profile] = await Promise.all([
-    isSlugTaken(ctx.db, data.slug, data.email),
+  if (!(await checkKeyedRateLimit(ctx.ip, 'signup-check', CHECK_LIMIT, RATE_WINDOW_S))) {
+    return { ok: false, error: RATE_LIMITED_ERROR }
+  }
+
+  const [slugCheck, profile] = await Promise.all([
+    isSlugTaken(ctx.db, data.slug, data.email).then(
+      taken => ({ taken, error: null }),
+      (e: unknown) => ({ taken: false, error: e instanceof Error ? e.message : 'unknown' }),
+    ),
     ctx.db.rpc('auth_email_has_profile', { p_email: data.email }),
   ])
-  if (slugTaken) return { ok: false, fieldErrors: { slug: SLUG_TAKEN } }
+  if (slugCheck.error !== null) return logFailure('slug_check_failed', slugCheck.error)
+  if (slugCheck.taken) return { ok: false, fieldErrors: { slug: SLUG_TAKEN } }
   if (profile.error) return logFailure('profile_check_failed', profile.error.message)
+
+  // A partir de aquí siempre sale un correo, tenga o no cuenta. Primero la IP:
+  // un bucle desde una sola IP no agota los intentos del correo que escriba.
+  if (
+    !(await checkKeyedRateLimit(ctx.ip, 'signup-ip', IP_LIMIT, RATE_WINDOW_S)) ||
+    !(await checkKeyedRateLimit(data.email, 'signup-email', EMAIL_LIMIT, RATE_WINDOW_S))
+  ) {
+    return { ok: false, error: RATE_LIMITED_ERROR }
+  }
 
   const origin = appOrigin()
 

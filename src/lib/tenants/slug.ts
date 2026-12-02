@@ -40,15 +40,16 @@ export function slugError(slug: string): 'formato' | 'reservado' | null {
 /**
  * ¿La dirección ya está tomada? Cuenta los tenants y las solicitudes de
  * registro vigentes de otra persona (`exceptEmail` deja reintentar a quien ya
- * la apartó).
+ * la apartó). Lanza si la base falla: un error no significa que esté libre.
  */
 export async function isSlugTaken(db: AdminDb, slug: string, exceptEmail?: string): Promise<boolean> {
-  const { data: tenant } = await db
+  const { data: tenant, error: tenantError } = await db
     .from('tenants')
     .select(columns('tenants', ['id']))
     .eq('slug', slug)
     .limit(1)
     .maybeSingle()
+  if (tenantError) throw new Error(`isSlugTaken (tenants): ${tenantError.message}`)
   if (tenant) return true
 
   let q = db
@@ -58,6 +59,7 @@ export async function isSlugTaken(db: AdminDb, slug: string, exceptEmail?: strin
     .in('status', ['pending', 'processing'])
     .gt('expires_at', new Date().toISOString())
   if (exceptEmail) q = q.neq('email', exceptEmail)
-  const { data: request } = await q.limit(1).maybeSingle()
+  const { data: request, error: requestError } = await q.limit(1).maybeSingle()
+  if (requestError) throw new Error(`isSlugTaken (signup_requests): ${requestError.message}`)
   return Boolean(request)
 }

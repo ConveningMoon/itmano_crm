@@ -49,7 +49,21 @@ function fakeDb(tenant: unknown, request: unknown) {
   }
 }
 
+function failingDb(failing: string) {
+  return {
+    from: (t: string) => {
+      const q: Record<string, unknown> = {}
+      for (const m of ['select', 'eq', 'in', 'gt', 'neq', 'limit']) q[m] = () => q
+      q.maybeSingle = async () => ({ data: null, error: t === failing ? { message: 'boom' } : null })
+      return q
+    },
+  }
+}
+
 describe('isSlugTaken', () => {
+  it.each(['tenants', 'signup_requests'])('un error de la base en %s lanza: nunca cuenta como libre', async (table) => {
+    await expect(isSlugTaken(failingDb(table) as never, 'x-y')).rejects.toThrow('boom')
+  })
   it('true si el tenant existe', async () => {
     const db = fakeDb({ id: 't' }, null)
     expect(await isSlugTaken(db as never, 'x-y')).toBe(true)
