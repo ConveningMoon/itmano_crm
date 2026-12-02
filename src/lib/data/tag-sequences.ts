@@ -1,7 +1,7 @@
 import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { SUPPORTED_LANGUAGE_CODES } from '@/lib/config'
-import { getActiveStepsFor, getSequenceRunsFor } from '@/lib/data/email-sequences'
+import { readActiveStepsFor, readSequenceRunsFor } from '@/lib/data/email-sequences'
 import type { LeadTag } from '@/lib/leads/tags'
 
 // Cobertura de las secuencias disparadas por etiqueta (117).
@@ -64,9 +64,25 @@ export function languagesOf(agents: { language?: string | null; languages?: stri
   return valid.filter(l => set.has(l))
 }
 
+/** Cobertura para el panel de /emails: lo que no se pudo leer sale como hueco. */
 export async function getTagSequenceCoverage(tenantId: string | null): Promise<TagSequenceCoverage[]> {
   if (!tenantId) return []
+  return (await readTagSequenceCoverage(tenantId)).coverage
+}
 
+/**
+ * La misma cobertura, pero lanza si falló cualquiera de sus lecturas. Para quien
+ * decide algo con ella: sin etiquetas leídas, "no falta ninguna" sería falso.
+ */
+export async function getTagSequenceCoverageStrict(tenantId: string): Promise<TagSequenceCoverage[]> {
+  const { coverage, error } = await readTagSequenceCoverage(tenantId)
+  if (error !== null) throw new Error(error)
+  return coverage
+}
+
+async function readTagSequenceCoverage(
+  tenantId: string,
+): Promise<{ coverage: TagSequenceCoverage[]; error: string | null }> {
   const supabase = createAdminClient()
 
   // Una sola ola. Los pasos y las corridas se leen por tenant y se cruzan en
@@ -74,7 +90,7 @@ export async function getTagSequenceCoverage(tenantId: string | null): Promise<T
   // obligaba a esperar la lista primero, y eso era una ola entera más en cada
   // carga de /emails. Y salen de los getters compartidos con listSequences,
   // que en esta misma página pide exactamente esas dos tablas.
-  const [{ data: tagRows }, { data: seqRows }, { data: agentRows }, stepRows, runRows] = await Promise.all([
+  const [tagsRes, seqsRes, agentsRes, stepsRead, runsRead] = await Promise.all([
     supabase
       .from('lead_tags')
       .select('id, name, slug, color, description, position, requires_sequence')
@@ -91,9 +107,16 @@ export async function getTagSequenceCoverage(tenantId: string | null): Promise<T
       .select('language, languages')
       .eq('tenant_id', tenantId)
       .eq('active', true),
-    getActiveStepsFor(tenantId),
-    getSequenceRunsFor(tenantId),
+    readActiveStepsFor(tenantId),
+    readSequenceRunsFor(tenantId),
   ])
+  const { data: tagRows }   = tagsRes
+  const { data: seqRows }   = seqsRes
+  const { data: agentRows } = agentsRes
+  const stepRows = stepsRead.rows
+  const runRows  = runsRead.rows
+  const failed   = [tagsRes.error, seqsRes.error, agentsRes.error].find(e => e)
+  const error    = failed ? failed.message : stepsRead.error ?? runsRead.error
 
   const languages = languagesOf((agentRows ?? []) as any[])
   const sequences = (seqRows ?? []) as any[]
@@ -165,5 +188,5 @@ export async function getTagSequenceCoverage(tenantId: string | null): Promise<T
     })
   }
 
-  return coverage
+  return { coverage, error }
 }

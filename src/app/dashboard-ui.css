@@ -876,6 +876,64 @@ a.filter-tab { text-decoration: none; }
   .top5-bar { display: none; }
 }
 
+/* "Configura tu cuenta" (dashboard del owner recién llegado) */
+.onb-card {
+  margin-bottom: 24px;
+  padding: 18px 20px;
+  border: 1px solid var(--border-accent);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  box-shadow: var(--highlight-top);
+}
+.onb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.onb-head .btn { flex: none; }
+.onb-heading { min-width: 0; flex: 1; }
+.onb-title { font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--text-primary); }
+.onb-sub { margin-top: 3px; font-size: 12.5px; line-height: 1.45; color: var(--text-secondary); }
+.onb-error { margin-top: 10px; font-size: 12.5px; color: var(--alert); }
+.onb-progress { display: flex; align-items: center; gap: 12px; margin: 14px 0 10px; }
+.onb-progress-label { flex: none; font-size: 12px; font-weight: 500; color: var(--gold-2); font-variant-numeric: tabular-nums; }
+.onb-track { flex: 1; height: 6px; overflow: hidden; border-radius: 3px; background: var(--bg-overlay); }
+.onb-track i { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--gold-4), var(--gold-1)); }
+.onb-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 16px;
+  list-style: none;
+}
+.onb-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 9px 8px;
+  border-radius: 10px;
+  text-decoration: none;
+}
+a.onb-step { transition: background-color var(--dur-fast); }
+a.onb-step:hover { background: var(--bg-overlay); }
+.onb-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--gold-4);
+  border-radius: 50%;
+}
+.onb-step[data-done] .onb-mark { border-color: transparent; background: var(--gold-2); color: var(--bg-base); }
+.onb-main { display: flex; flex-direction: column; flex: 1; gap: 2px; min-width: 0; }
+.onb-step-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.onb-step-desc { font-size: 12px; line-height: 1.45; color: var(--text-secondary); }
+.onb-step[data-done] .onb-step-title { color: var(--text-secondary); }
+.onb-step[data-done] .onb-step-desc { color: var(--text-muted); }
+.onb-chevron { flex: none; color: var(--text-muted); }
+@media (max-width: 760px) {
+  .onb-card { padding: 16px; }
+  .onb-list { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Pestaña Agentes: ranking del equipo, etapas apiladas y anillos de calidad */
 .rank-row {
   display: grid;

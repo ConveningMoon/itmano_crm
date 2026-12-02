@@ -73,10 +73,16 @@ export interface StepRow {
 }
 export interface RunRow { sequence_id: string; status: string }
 
-/** Pasos ACTIVOS del tenant, ordenados. tenantId null = super_admin (todos). */
-export const getActiveStepsFor = cache(async function getActiveStepsFor(
+/** Filas leídas y, si la lectura falló, su error. */
+export interface RowsRead<T> { rows: T[]; error: string | null }
+
+/**
+ * Pasos ACTIVOS del tenant, ordenados. tenantId null = super_admin (todos).
+ * Para quien necesita distinguir "no hay" de "no se pudo leer".
+ */
+export const readActiveStepsFor = cache(async function readActiveStepsFor(
   tenantId: string | null,
-): Promise<StepRow[]> {
+): Promise<RowsRead<StepRow>> {
   const supabase = createAdminClient()
   let q = supabase
     .from('email_sequence_steps')
@@ -84,20 +90,30 @@ export const getActiveStepsFor = cache(async function getActiveStepsFor(
     .eq('active', true)
     .order('step_order')
   if (tenantId) q = q.eq('tenant_id', tenantId)
-  const { data } = await q
-  return (data ?? []) as unknown as StepRow[]
+  const { data, error } = await q
+  return { rows: (data ?? []) as unknown as StepRow[], error: error ? error.message : null }
 })
 
+/** Los mismos pasos (y la misma lectura); un fallo se ve como lista vacía. */
+export async function getActiveStepsFor(tenantId: string | null): Promise<StepRow[]> {
+  return (await readActiveStepsFor(tenantId)).rows
+}
+
 /** Corridas del tenant (sequence_id + status). tenantId null = todos. */
-export const getSequenceRunsFor = cache(async function getSequenceRunsFor(
+export const readSequenceRunsFor = cache(async function readSequenceRunsFor(
   tenantId: string | null,
-): Promise<RunRow[]> {
+): Promise<RowsRead<RunRow>> {
   const supabase = createAdminClient()
   let q = supabase.from('lead_sequence_runs').select('sequence_id, status')
   if (tenantId) q = q.eq('tenant_id', tenantId)
-  const { data } = await q
-  return (data ?? []) as unknown as RunRow[]
+  const { data, error } = await q
+  return { rows: (data ?? []) as unknown as RunRow[], error: error ? error.message : null }
 })
+
+/** Las mismas corridas (y la misma lectura); un fallo se ve como lista vacía. */
+export async function getSequenceRunsFor(tenantId: string | null): Promise<RunRow[]> {
+  return (await readSequenceRunsFor(tenantId)).rows
+}
 
 // ─── Data access ──────────────────────────────────────────────────────────────
 

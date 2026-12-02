@@ -61,6 +61,7 @@ export const TENANT_ROW_COLUMNS = columns('tenants', [
   'currency', 'commission_model', 'commission_buy', 'commission_sell',
   'budget_entry_max', 'budget_premium_min', 'primary_areas', 'secondary_areas',
   'timezone', 'public_site_url', 'newsletter_canonical_template', 'postal_address',
+  'onboarding_dismissed_at',
 ])
 
 export interface TenantRow {
@@ -91,6 +92,7 @@ export interface TenantRow {
   public_site_url:          string | null
   newsletter_canonical_template: string | null
   postal_address:           string | null
+  onboarding_dismissed_at:  string | null
 }
 
 /**
