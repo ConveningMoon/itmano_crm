@@ -152,7 +152,9 @@ describe('nextMonthStartUtc', () => {
 
 type Update = { table: string; patch: Record<string, unknown>; filters: [string, unknown][] }
 
-function fakeDb(updates: Update[], nextSendAt = '2026-11-03T10:00:00.000Z') {
+// Un run que toca enviar ahora: relativo a hoy, porque isRunStale compara con la
+// fecha real y una fecha fija deja de ser "vigente" a los 30 días.
+function fakeDb(updates: Update[], nextSendAt = new Date(Date.now() - 3_600_000).toISOString()) {
   const rows: Record<string, unknown> = {
     lead_sequence_runs: {
       id: 'run1', tenant_id: 't1', lead_id: 'l1', sequence_id: 's1',
