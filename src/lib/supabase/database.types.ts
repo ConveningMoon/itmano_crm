@@ -3573,6 +3573,10 @@ export type Database = {
         Args: { p_agent_id: string; p_months?: number; p_tenant_id: string }
         Returns: Json
       }
+      auth_discard_unprofiled_user: {
+        Args: { p_email: string }
+        Returns: boolean
+      }
       auth_email_has_profile: { Args: { p_email: string }; Returns: boolean }
       auth_user_id_by_email: { Args: { p_email: string }; Returns: string }
       channel_asks_fit_questions: {

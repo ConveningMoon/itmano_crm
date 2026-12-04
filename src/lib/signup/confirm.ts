@@ -1,4 +1,5 @@
 import 'server-only'
+import { createFreshAuthUser } from '@/lib/auth/fresh-user'
 import { TRIAL } from '@/lib/plans'
 import type { createCheckoutTransaction } from '@/lib/paddle/checkout'
 import type { createAdminClient } from '@/lib/supabase/admin'
@@ -15,7 +16,8 @@ import { hashSignupToken } from './token'
 //
 //   1. Reclamar la solicitud (pending → processing) en un solo UPDATE: el enlace
 //      vale una vez aunque se pulse dos.
-//   2. Usuario de Auth: se reutiliza uno sin perfil o se crea.
+//   2. Usuario de Auth nuevo: uno anterior sin perfil se descarta, nunca se
+//      reutiliza (pudo crearlo otra persona; ver src/lib/auth/fresh-user.ts).
 //   3. provision_tenant: tenant, suscripción, perfil y solicitud consumida, todo
 //      o nada.
 //   4. Sesión, aviso y checkout. A partir de aquí la cuenta existe: ningún fallo
@@ -155,13 +157,14 @@ type AccountResult = { ok: true; tenantId: string; userId: string } | { ok: fals
 
 async function createAccount(db: AdminDb, request: ClaimedRequest): Promise<AccountResult> {
   let userId: string | null = null
-  // Sólo se puede borrar un usuario que creó este intento, y sólo si la base
-  // respondió que el alta falló: ante un corte de red puede estar a medias.
+  // El usuario sólo se puede descartar si la base respondió que el alta falló:
+  // ante un corte de red puede estar a medias.
   let deletable = false
   let reason: 'slug_taken' | 'unknown' = 'unknown'
   try {
-    const owner = await resolveOwner(db, request.email)
-    if (owner === ACCOUNT_EXISTS) {
+    const owner = await createFreshAuthUser(db, request.email)
+    if (!owner.ok) {
+      if (owner.reason === 'error') throw new Error(`createFreshAuthUser: ${owner.message}`)
       await markFailed(db, request.id, ACCOUNT_EXISTS)
       return { ok: false, error: 'account_exists' }
     }
@@ -176,7 +179,7 @@ async function createAccount(db: AdminDb, request: ClaimedRequest): Promise<Acco
       signupRequestId: request.id,
     })
     if (tenant.ok) return { ok: true, tenantId: tenant.tenantId, userId }
-    deletable = owner.created && tenant.definite
+    deletable = tenant.definite
     if (tenant.error === 'slug_taken') reason = 'slug_taken'
     log(reason === 'slug_taken' ? 'warn' : 'error', 'provision_failed', request.id, tenant.message)
   } catch (e) {
@@ -186,11 +189,14 @@ async function createAccount(db: AdminDb, request: ClaimedRequest): Promise<Acco
 }
 
 /**
- * Cierra la solicitud fallida y borra el usuario sólo si se puede (`deletable`) y
- * nadie más lo está usando. Cerrarla espera a un provision_tenant en curso, que
- * tiene el lock de la fila, e impide que uno tardío la consuma. Ante la duda no
- * borra: un usuario de Auth sin perfil
- * no puede entrar y el siguiente registro lo reutiliza.
+ * Cierra la solicitud fallida y descarta el usuario sólo si se puede (`deletable`).
+ * Cerrarla espera a un provision_tenant en curso, que tiene el lock de la fila, e
+ * impide que uno tardío la consuma.
+ *
+ * El descarte es la misma función SQL del alta: mira el perfil con la fila
+ * bloqueada, así que nunca borra una cuenta que otra confirmación del mismo correo
+ * acaba de crear. Ante la duda no descarta: un usuario de Auth sin perfil no ve
+ * datos de nadie, y el siguiente registro lo descarta y crea otro.
  */
 async function rollback(
   db: AdminDb,
@@ -209,8 +215,9 @@ async function rollback(
       return { ok: false, error: 'unknown' }
     }
 
-    // Otra solicitud del mismo correo puede haber adoptado este usuario. El orden
-    // importa: de "en proceso" pasa a "con perfil" en una sola transacción.
+    // Otra solicitud del mismo correo puede estar usando ya un usuario propio:
+    // descartarlo la haría fallar. El orden importa: de "en proceso" pasa a "con
+    // perfil" en una sola transacción.
     const othersInProgress = await hasOtherInProgress(db, request)
     const hasProfile = await emailHasProfile(db, request.email)
 
@@ -224,55 +231,14 @@ async function rollback(
       return { ok: false, error: 'account_exists' }
     }
     if (userId && deletable && !othersInProgress) {
-      const { error } = await db.auth.admin.deleteUser(userId)
-      if (error) log('error', 'delete_user_failed', request.id, error.message)
+      const { error } = await db.rpc('auth_discard_unprofiled_user', { p_email: request.email })
+      if (error) log('error', 'discard_user_failed', request.id, error.message)
     }
     return { ok: false, error: reason }
   } catch (e) {
     log('error', 'rollback_failed', request.id, e)
     return { ok: false, error: reason }
   }
-}
-
-async function resolveOwner(
-  db: AdminDb,
-  email: string,
-): Promise<{ userId: string; created: boolean } | typeof ACCOUNT_EXISTS> {
-  const before = await findOwner(db, email)
-  if (before === ACCOUNT_EXISTS) return before
-  if (before) return { userId: await confirmEmail(db, before), created: false }
-
-  const { data, error } = await db.auth.admin.createUser({ email, email_confirm: true })
-  if (!error && data.user) return { userId: data.user.id, created: true }
-  if (!isAlreadyRegistered(error)) throw new Error(`createUser: ${error?.message ?? 'sin usuario'}`)
-
-  // Otra petición lo creó entre la búsqueda y el alta.
-  const raced = await findOwner(db, email)
-  if (raced === ACCOUNT_EXISTS) return raced
-  if (!raced) throw new Error('createUser: el correo está registrado y no se encuentra')
-  return { userId: await confirmEmail(db, raced), created: false }
-}
-
-/** Usuario de Auth con ese correo: ACCOUNT_EXISTS si ya tiene perfil, null si no hay. */
-async function findOwner(db: AdminDb, email: string): Promise<string | typeof ACCOUNT_EXISTS | null> {
-  const [hasProfile, user] = await Promise.all([
-    emailHasProfile(db, email),
-    db.rpc('auth_user_id_by_email', { p_email: email }),
-  ])
-  if (user.error) throw new Error(`auth_user_id_by_email: ${user.error.message}`)
-  return hasProfile ? ACCOUNT_EXISTS : ((user.data as string | null) ?? null)
-}
-
-async function confirmEmail(db: AdminDb, userId: string): Promise<string> {
-  const { error } = await db.auth.admin.updateUserById(userId, { email_confirm: true })
-  if (error) throw new Error(`updateUserById: ${error.message}`)
-  return userId
-}
-
-function isAlreadyRegistered(error: { code?: string; message: string } | null): boolean {
-  if (!error) return false
-  return error.code === 'email_exists' || error.code === 'user_already_exists'
-    || /already (?:been )?registered/i.test(error.message)
 }
 
 async function emailHasProfile(db: AdminDb, email: string): Promise<boolean> {

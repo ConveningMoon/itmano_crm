@@ -5,8 +5,8 @@ import { ACCOUNT_EXISTS } from '@/lib/signup/request'
 import { newSignupToken } from '@/lib/signup/token'
 
 type Row = Record<string, unknown>
-type AuthUser = { id: string; email: string; confirmed?: boolean }
-interface World { requests: Row[]; users: AuthUser[]; profiles: Set<string>; tenants: Set<string> }
+type AuthUser = { id: string; email: string; password?: string }
+interface World { requests: Row[]; users: AuthUser[]; profiles: Set<string>; tenants: Set<string>; discarded: string[] }
 
 const EMAIL = 'ana@example.com'
 
@@ -34,6 +34,7 @@ function fakeDb(opts: {
   onProvision?: (world: World) => { error: string; code?: string; commit?: boolean } | void
   /** Justo después de cerrar la solicitud como fallida. */
   onFailed?: (world: World) => void
+  onDiscard?: (world: World) => void
   onCreateUser?: (world: World) => { code?: string; message: string; status?: number } | void
 } = {}) {
   const world: World = {
@@ -41,6 +42,7 @@ function fakeDb(opts: {
     users: [...(opts.users ?? [])],
     profiles: new Set(opts.profiles ?? []),
     tenants: new Set(opts.tenants ?? []),
+    discarded: [],
   }
   let nextUser = 1
 
@@ -81,6 +83,14 @@ function fakeDb(opts: {
     if (fn === 'auth_email_has_profile') {
       return { data: world.users.some(u => u.email === args.p_email && world.profiles.has(u.id)), error: null }
     }
+    if (fn === 'auth_discard_unprofiled_user') {
+      opts.onDiscard?.(world)
+      const hit = world.users.filter(u => u.email === args.p_email)
+      if (!hit.length || hit.some(u => world.profiles.has(u.id))) return { data: false, error: null }
+      world.users = world.users.filter(u => !hit.includes(u))
+      world.discarded.push(...hit.map(u => u.id))
+      return { data: true, error: null }
+    }
     if (fn === 'provision_tenant') {
       const forced = opts.onProvision?.(world)
       if (forced && !forced.commit) return { data: null, error: { message: forced.error, code: forced.code ?? '' } }
@@ -105,24 +115,15 @@ function fakeDb(opts: {
     if (world.users.some(u => u.email === email)) {
       return { data: { user: null }, error: { code: 'email_exists', status: 422, message: 'A user with this email address has already been registered' } }
     }
-    const user = { id: `new-${nextUser++}`, email, confirmed: true }
+    const user = { id: `new-${nextUser++}`, email }
     world.users.push(user)
     return { data: { user: { id: user.id } }, error: null }
   })
-  const updateUserById = vi.fn(async (id: string, patch: { email_confirm?: boolean }) => {
-    const user = world.users.find(u => u.id === id)
-    if (user) user.confirmed = patch.email_confirm
-    return { data: { user }, error: null }
-  })
-  const deleteUser = vi.fn(async (id: string) => {
-    world.users = world.users.filter(u => u.id !== id)
-    world.profiles.delete(id)
-    return { data: null, error: null }
-  })
-
   return {
-    db: { from, rpc, auth: { admin: { createUser, updateUserById, deleteUser } } } as never,
-    world, rpc, createUser, deleteUser,
+    // Sólo createUser: cualquier otra llamada a la Admin API (borrar o confirmar un
+    // usuario que ya existía) lanza.
+    db: { from, rpc, auth: { admin: { createUser } } } as never,
+    world, rpc, createUser,
   }
 }
 
@@ -239,14 +240,14 @@ describe('confirmSignupCore — reclamo', () => {
 describe('confirmSignupCore — usuario', () => {
   it('email con perfil → solicitud failed, account_exists, sin sesión', async () => {
     const row = requestRow(hash)
-    const { db, createUser, deleteUser, world } = fakeDb({
+    const { db, createUser, world } = fakeDb({
       requests: [row], users: [{ id: 'u1', email: EMAIL }], profiles: ['u1'],
     })
     const deps = makeDeps(db)
     expect(await confirmSignupCore(token, deps)).toEqual({ ok: false, error: 'account_exists' })
     expect(row).toMatchObject({ status: 'failed', error: 'account_exists' })
     expect(createUser).not.toHaveBeenCalled()
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
     expect(world.tenants.size).toBe(0)
     expect(deps.createSession).not.toHaveBeenCalled()
   })
@@ -257,12 +258,14 @@ describe('confirmSignupCore — usuario', () => {
     expect(createUser).toHaveBeenCalledWith({ email: EMAIL, email_confirm: true })
   })
 
-  it('usuario de Auth sin perfil → se reutiliza y se marca confirmado', async () => {
-    const { db, createUser, rpc, world } = fakeDb({ requests: [requestRow(hash)], users: [{ id: 'u1', email: EMAIL }] })
-    expect((await confirmSignupCore(token, makeDeps(db))).ok).toBe(true)
-    expect(createUser).not.toHaveBeenCalled()
-    expect(world.users[0].confirmed).toBe(true)
-    expect(rpc).toHaveBeenCalledWith('provision_tenant', expect.objectContaining({ p_owner_user_id: 'u1' }))
+  it('usuario de Auth sin perfil → se descarta y el dueño es otro usuario, sin la contraseña anterior', async () => {
+    const { db, rpc, world } = fakeDb({ requests: [requestRow(hash)], users: [{ id: 'intruso', email: EMAIL, password: 'suya' }] })
+    const deps = makeDeps(db)
+    expect((await confirmSignupCore(token, deps)).ok).toBe(true)
+    expect(world.discarded).toEqual(['intruso'])
+    expect(world.users).toEqual([{ id: 'new-1', email: EMAIL }])
+    expect(rpc).toHaveBeenCalledWith('provision_tenant', expect.objectContaining({ p_owner_user_id: 'new-1' }))
+    expect(deps.createSession).toHaveBeenCalledWith(EMAIL, 'new-1')
   })
 
   it('dos solicitudes del mismo correo: la segunda, después de la primera → account_exists, un solo tenant', async () => {
@@ -278,9 +281,9 @@ describe('confirmSignupCore — usuario', () => {
     expect(deps.createSession).toHaveBeenCalledTimes(1)
   })
 
-  it('dos solicitudes del mismo correo a la vez → un solo tenant y nadie borra al usuario compartido', async () => {
+  it('dos solicitudes del mismo correo a la vez → un solo tenant y su dueño sigue existiendo', async () => {
     const second = newSignupToken()
-    const { db, world, deleteUser } = fakeDb({
+    const { db, world } = fakeDb({
       requests: [requestRow(hash), requestRow(second.hash, { id: 'req-2', slug: 'otro-slug' })],
     })
     const deps = makeDeps(db)
@@ -288,39 +291,41 @@ describe('confirmSignupCore — usuario', () => {
     expect(results.filter(r => r.ok)).toHaveLength(1)
     expect(results.find(r => !r.ok)).toEqual({ ok: false, error: 'account_exists' })
     expect(world.tenants.size).toBe(1)
-    expect(world.profiles.size).toBe(1)
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.users.map(u => u.id)).toEqual([...world.profiles])
   })
 
-  it('createUser pierde la carrera y el usuario no tiene perfil → se reutiliza y no se borra si algo falla', async () => {
-    const { db, world, deleteUser } = fakeDb({
-      requests: [requestRow(hash)],
-      onCreateUser: w => {
-        w.users.push({ id: 'raced', email: EMAIL })
-        return { code: 'email_exists', status: 422, message: 'A user with this email address has already been registered' }
-      },
-      onProvision: () => ({ error: 'deadlock detected', code: '40P01' }),
-    })
-    expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'unknown' })
-    expect(world.users.map(u => u.id)).toEqual(['raced'])
-    expect(deleteUser).not.toHaveBeenCalled()
-  })
-
-  it('createUser pierde la carrera y la cuenta sigue adelante con ese usuario', async () => {
+  it('alguien recrea el correo entre el descarte y el alta → se descarta otra vez', async () => {
+    let times = 0
     const { db, world } = fakeDb({
       requests: [requestRow(hash)],
       onCreateUser: w => {
-        w.users.push({ id: 'raced', email: EMAIL })
-        return { code: 'email_exists', status: 422, message: 'x' }
+        if (times++ > 0) return
+        w.users.push({ id: 'intruso', email: EMAIL, password: 'suya' })
       },
     })
-    expect((await confirmSignupCore(token, makeDeps(db))).ok).toBe(true)
-    expect(world.profiles.has('raced')).toBe(true)
+    const deps = makeDeps(db)
+    expect((await confirmSignupCore(token, deps)).ok).toBe(true)
+    expect(world.discarded).toEqual(['intruso'])
+    expect(deps.createSession).toHaveBeenCalledWith(EMAIL, 'new-1')
+  })
+
+  it('el correo se recrea siempre → unknown tras unos intentos, nunca se usa ese usuario', async () => {
+    let n = 0
+    const row = requestRow(hash)
+    const { db, world, createUser } = fakeDb({
+      requests: [row],
+      onCreateUser: w => { w.users.push({ id: `intruso-${n++}`, email: EMAIL }) },
+    })
+    expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'unknown' })
+    expect(createUser).toHaveBeenCalledTimes(3)
+    expect(world.profiles.size).toBe(0)
+    expect(world.tenants.size).toBe(0)
+    expect(row.status).toBe('failed')
   })
 
   it('createUser pierde la carrera y el usuario ya tiene perfil → account_exists', async () => {
     const row = requestRow(hash)
-    const { db, world, deleteUser } = fakeDb({
+    const { db, world } = fakeDb({
       requests: [row],
       onCreateUser: w => {
         w.users.push({ id: 'raced', email: EMAIL })
@@ -332,20 +337,29 @@ describe('confirmSignupCore — usuario', () => {
     expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'account_exists' })
     expect(row.status).toBe('failed')
     expect(world.tenants.size).toBe(0)
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.users.map(u => u.id)).toEqual(['raced'])
+  })
+
+  it('otra confirmación descarta al usuario antes del alta → el alta falla y no se borra el de la otra', async () => {
+    const { db, world } = fakeDb({
+      requests: [requestRow(hash), requestRow('otro-hash', { id: 'req-2', status: 'processing' })],
+      onProvision: w => { w.users = [{ id: 'de-la-otra', email: EMAIL }] },
+    })
+    expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'unknown' })
+    expect(world.users.map(u => u.id)).toEqual(['de-la-otra'])
   })
 
   it.each([
     ['createUser', { onCreateUser: () => ({ message: 'Database error creating new user', status: 500 }) }],
     ['auth_email_has_profile', { rpcErrors: { auth_email_has_profile: 'boom' } }],
-    ['auth_user_id_by_email', { rpcErrors: { auth_user_id_by_email: 'boom' } }],
+    ['auth_discard_unprofiled_user', { rpcErrors: { auth_discard_unprofiled_user: 'boom' } }],
   ])('falla %s → solicitud failed, unknown, sin tenant', async (_name, opts) => {
     const row = requestRow(hash)
-    const { db, world, deleteUser } = fakeDb({ requests: [row], ...opts })
+    const { db, world } = fakeDb({ requests: [row], ...opts })
     expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'unknown' })
     expect(row.status).toBe('failed')
     expect(world.tenants.size).toBe(0)
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
     expect(logs.length).toBeGreaterThan(0)
   })
 })
@@ -361,12 +375,12 @@ describe('confirmSignupCore — provision_tenant', () => {
     }))
   })
 
-  it('falla con usuario creado → deleteUser, solicitud failed, unknown sin detalle', async () => {
+  it('falla con usuario creado → se descarta, solicitud failed, unknown sin detalle', async () => {
     const row = requestRow(hash)
-    const { db, deleteUser, world } = fakeDb({ requests: [row], onProvision: () => ({ error: 'deadlock detected', code: '40P01' }) })
+    const { db, world } = fakeDb({ requests: [row], onProvision: () => ({ error: 'deadlock detected', code: '40P01' }) })
     const deps = makeDeps(db)
     expect(await confirmSignupCore(token, deps)).toEqual({ ok: false, error: 'unknown' })
-    expect(deleteUser).toHaveBeenCalledWith('new-1')
+    expect(world.discarded).toEqual(['new-1'])
     expect(world.users).toEqual([])
     expect(row.status).toBe('failed')
     expect(logs.some(l => l.includes('deadlock detected'))).toBe(true)
@@ -374,32 +388,36 @@ describe('confirmSignupCore — provision_tenant', () => {
     expect(deps.notify).not.toHaveBeenCalled()
   })
 
-  it('falla con usuario reutilizado → deleteUser NO llamado', async () => {
-    const row = requestRow(hash)
-    const { db, deleteUser } = fakeDb({
-      requests: [row], users: [{ id: 'u1', email: EMAIL }], onProvision: () => ({ error: 'deadlock detected', code: '40P01' }),
+  it('el perfil aparece justo antes del descarte (la lectura previa no lo vio) → la cuenta no se borra', async () => {
+    let discards = 0
+    const { db, world } = fakeDb({
+      requests: [requestRow(hash)],
+      onProvision: () => ({ error: 'deadlock detected', code: '40P01' }),
+      // El primer descarte es el del alta; el segundo, el de la reversión.
+      onDiscard: w => { if (++discards === 2) w.profiles.add('new-1') },
     })
-    expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'unknown' })
-    expect(deleteUser).not.toHaveBeenCalled()
-    expect(row.status).toBe('failed')
+    expect((await confirmSignupCore(token, makeDeps(db))).ok).toBe(false)
+    expect(discards).toBe(2)
+    expect(world.users.map(u => u.id)).toEqual(['new-1'])
+    expect(world.profiles.has('new-1')).toBe(true)
   })
 
   it('slug_taken → error propio, usuario creado borrado', async () => {
     const row = requestRow(hash)
-    const { db, deleteUser } = fakeDb({ requests: [row], tenants: ['tenant-equipo-sol'] })
+    const { db, world } = fakeDb({ requests: [row], tenants: ['tenant-equipo-sol'] })
     expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'slug_taken' })
     expect(row).toMatchObject({ status: 'failed', error: 'slug_taken' })
-    expect(deleteUser).toHaveBeenCalledWith('new-1')
+    expect(world.discarded).toEqual(['new-1'])
   })
 
   it('el usuario que creó lo adoptó otra confirmación (ya con perfil) → no se borra, account_exists', async () => {
     const row = requestRow(hash)
-    const { db, deleteUser, world } = fakeDb({
+    const { db, world } = fakeDb({
       requests: [row],
       onProvision: w => { w.profiles.add('new-1'); return { error: 'duplicate key value', code: '23505' } },
     })
     expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'account_exists' })
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
     expect(world.profiles.has('new-1')).toBe(true)
     expect(row).toMatchObject({ status: 'failed', error: 'account_exists' })
   })
@@ -412,38 +430,38 @@ describe('confirmSignupCore — provision_tenant', () => {
     ['servidor apagándose', '57P01'],
   ])('fallo ambiguo (%s) → el usuario creado NO se borra', async (_n, code) => {
     const row = requestRow(hash)
-    const { db, deleteUser } = fakeDb({ requests: [row], onProvision: () => ({ error: 'fetch failed', code }) })
+    const { db, world } = fakeDb({ requests: [row], onProvision: () => ({ error: 'fetch failed', code }) })
     expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'unknown' })
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
     expect(row.status).toBe('failed')
   })
 
   it('fallo de red y el commit llega después de cerrar la solicitud → el usuario NO se borra', async () => {
-    const { db, deleteUser, world } = fakeDb({
+    const { db, world } = fakeDb({
       requests: [requestRow(hash)],
       onProvision: () => ({ error: 'fetch failed' }),
       onFailed: w => { w.tenants.add('tenant-equipo-sol'); w.profiles.add('new-1') },
     })
     expect((await confirmSignupCore(token, makeDeps(db))).ok).toBe(false)
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
     expect(world.profiles.has('new-1')).toBe(true)
   })
 
   it('otra solicitud del mismo correo está en proceso → no se borra el usuario', async () => {
-    const { db, deleteUser } = fakeDb({
+    const { db, world } = fakeDb({
       requests: [requestRow(hash), requestRow('otro-hash', { id: 'req-2', status: 'processing' })],
       onProvision: () => ({ error: 'deadlock detected', code: '40P01' }),
     })
     expect(await confirmSignupCore(token, makeDeps(db))).toEqual({ ok: false, error: 'unknown' })
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
   })
 
   it('la transacción se confirmó pero la respuesta se perdió → la cuenta existe y se sigue', async () => {
     const row = requestRow(hash)
-    const { db, deleteUser } = fakeDb({ requests: [row], onProvision: () => ({ error: 'fetch failed', commit: true }) })
+    const { db, world } = fakeDb({ requests: [row], onProvision: () => ({ error: 'fetch failed', commit: true }) })
     const deps = makeDeps(db)
     expect(await confirmSignupCore(token, deps)).toEqual({ ok: true, redirectTo: '/dashboard?bienvenida=1' })
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
     expect(row.status).toBe('consumed')
     expect(deps.createSession).toHaveBeenCalledWith(EMAIL, 'new-1')
   })
@@ -494,11 +512,11 @@ describe('confirmSignupCore — después de crear la cuenta', () => {
 
   it('createSession lanza → la cuenta queda y va a /login, sin checkout', async () => {
     const row = requestRow(hash, { plan: 'growth', billing_cycle: 'month' })
-    const { db, deleteUser, world } = fakeDb({ requests: [row] })
+    const { db, world } = fakeDb({ requests: [row] })
     const deps = makeDeps(db)
     deps.createSession.mockRejectedValueOnce(new Error('otp_expired'))
     expect(await confirmSignupCore(token, deps)).toEqual({ ok: true, redirectTo: '/login?error=cuenta-creada' })
-    expect(deleteUser).not.toHaveBeenCalled()
+    expect(world.discarded).toEqual([])
     expect(row.status).toBe('consumed')
     expect(world.tenants.size).toBe(1)
     expect(deps.notify).toHaveBeenCalledTimes(1)

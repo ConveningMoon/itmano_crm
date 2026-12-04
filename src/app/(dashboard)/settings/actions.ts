@@ -9,7 +9,8 @@ import {
   saveBusinessProfile as persistBusinessProfile,
   type BusinessProfileInput,
 } from '@/lib/data/business-profile'
-import { findAuthUserByEmail, normalizeEmail } from '@/lib/auth/admin-users'
+import { normalizeEmail } from '@/lib/auth/admin-users'
+import { createFreshAuthUser, findProfileByEmail } from '@/lib/auth/fresh-user'
 import { detectCutout } from '@/lib/studio/agent-photo'
 import { convertImageToWebp, webpBlob } from '@/lib/images/convert'
 import { SUPPORTED_LANGUAGE_CODES } from '@/lib/config'
@@ -519,7 +520,7 @@ export async function updateAgentSenderLocalPart(
 // ─── Agents: create + login access (invite / revoke) ──────────────────────────
 // All three are owner/super_admin only; requireWriteAccess blocks role 'agent'
 // (read-only). Login access uses the same PRE-PROVISION pattern as provisionOwner:
-// the auth user + user_profiles(role='agent') + agents.user_id are created up front
+// a brand-new auth user + user_profiles(role='agent') + agents.user_id are created up front
 // so the agent's first Magic Link just works. Email is NOT sent here (the verified
 // sending domain is per-tenant, not ITMANO's) — the UI shows a copyable message.
 
@@ -641,38 +642,20 @@ export async function inviteAgentAccess(
   if (!emailCheck.success) return { ok: false, error: 'Email inválido' }
   const normalized = normalizeEmail(rawEmail)
 
-  // Validate EVERYTHING that can fail before creating any auth user, so a rejected
-  // invite never leaves an orphan account behind.
-  const found = await findAuthUserByEmail(normalized)
-  if (found) {
-    const { data: existingProfile } = await supabase
-      .from('user_profiles')
-      .select('tenant_id, role')
-      .eq('id', found.id)
-      .maybeSingle()
-    if (existingProfile) {
-      const p = existingProfile as { tenant_id: string | null; role: string }
-      return { ok: false, error: `Este email ya tiene un perfil (${ROLE_LABELS[p.role] ?? p.role} en ${p.tenant_id ?? 'sin tenant'}).` }
+  // Always a brand-new auth user (no password — Magic Link; email_confirm so the
+  // first link works immediately). An auth user without a profile is discarded,
+  // never reused: someone else may hold its password. One that already has a
+  // profile is refused without creating anything.
+  const fresh = await createFreshAuthUser(supabase, normalized)
+  if (!fresh.ok) {
+    if (fresh.reason === 'error') {
+      return { ok: false, error: `No se pudo crear el usuario: ${fresh.message}` }
     }
+    const p = await findProfileByEmail(supabase, normalized)
+    if (!p) return { ok: false, error: 'Este email ya tiene un perfil.' }
+    return { ok: false, error: `Este email ya tiene un perfil (${ROLE_LABELS[p.role] ?? p.role} en ${p.tenant_id ?? 'sin tenant'}).` }
   }
-
-  // Find-or-create the auth user (no password — Magic Link; email_confirm so the
-  // first link works immediately).
-  let userId: string
-  let created = false
-  if (found) {
-    userId = found.id
-  } else {
-    const { data: createdUser, error: createErr } = await supabase.auth.admin.createUser({
-      email:         normalized,
-      email_confirm: true,
-    })
-    if (createErr || !createdUser?.user) {
-      return { ok: false, error: `No se pudo crear el usuario: ${createErr?.message ?? 'desconocido'}` }
-    }
-    userId  = createdUser.user.id
-    created = true
-  }
+  const userId = fresh.userId
 
   // Si el tenant todavía no tiene owner, este primer login se vuelve el
   // agent_owner automáticamente (el resto entran como 'agent').
@@ -707,7 +690,7 @@ export async function inviteAgentAccess(
 
   revalidatePath('/settings')
   scheduleItemsReconcile(a.tenant_id)
-  return { ok: true, email: normalized, created }
+  return { ok: true, email: normalized, created: true }
 }
 
 export async function revokeAgentAccess(

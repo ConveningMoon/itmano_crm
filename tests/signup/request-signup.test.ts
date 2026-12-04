@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // El limitador real va a Postgres; aquí se controla su respuesta.
 const rateLimit = vi.hoisted(() => ({ denied: null as string | null, calls: [] as [string, string, number, number][] }))
@@ -11,7 +11,7 @@ vi.mock('@/lib/security/public-rate-limit', () => ({
   }),
 }))
 
-import { handleSignupRequest, type SignupEmail } from '@/lib/signup/request'
+import { handleSignupRequest, SIGNUP_GENERIC_ERROR, type SignupEmail } from '@/lib/signup/request'
 import { hashSignupToken } from '@/lib/signup/token'
 import { appOrigin } from '@/lib/images/image-route'
 
@@ -22,7 +22,7 @@ type Row = Record<string, unknown>
  * select/eq/neq/in/gt/limit/maybeSingle, delete y insert, y la RPC
  * `auth_email_has_profile`.
  */
-function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; insertError?: string; rpcError?: string; selectError?: string; deleteError?: string } = {}) {
+function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; insertError?: string; rpcError?: string; selectError?: string; deleteError?: string; consumed?: number | null; countError?: string } = {}) {
   const tables: Record<string, Row[]> = {
     tenants: [...(opts.tenants ?? [])],
     signup_requests: [...(opts.requests ?? [])],
@@ -32,18 +32,20 @@ function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; 
   // Todas las idas a la base en orden, y las filas insertadas.
   const trace: string[] = []
   const inserted: Row[] = []
+  const countFilters: [string, string, unknown][] = []
 
   function from(table: string) {
     const filters: ((r: Row) => boolean)[] = []
-    let mode: 'select' | 'delete' = 'select'
+    let mode: 'select' | 'delete' | 'count' = 'select'
+    const seen: [string, string, unknown][] = []
     const matching = () => tables[table].filter(r => filters.every(f => f(r)))
     const b = {
-      select: () => b,
+      select: (_c?: string, o?: { count?: string; head?: boolean }) => { if (o?.count === 'exact' && o.head) mode = 'count'; return b },
       delete: () => { mode = 'delete'; return b },
-      eq: (c: string, v: unknown) => { filters.push(r => r[c] === v); return b },
+      eq: (c: string, v: unknown) => { seen.push(['eq', c, v]); filters.push(r => r[c] === v); return b },
       neq: (c: string, v: unknown) => { filters.push(r => r[c] !== v); return b },
       in: (c: string, vs: unknown[]) => { filters.push(r => vs.includes(r[c])); return b },
-      gt: (c: string, v: string) => { filters.push(r => String(r[c]) > v); return b },
+      gt: (c: string, v: string) => { seen.push(['gt', c, v]); filters.push(r => String(r[c]) > v); return b },
       limit: () => b,
       maybeSingle: async () => {
         reads.push(table)
@@ -60,6 +62,13 @@ function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; 
         return { error: null }
       },
       then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) => {
+        if (mode === 'count') {
+          trace.push(`count:${table}`)
+          countFilters.push(...seen)
+          return Promise.resolve(opts.countError
+            ? { data: null, count: null, error: { message: opts.countError } }
+            : { data: null, count: opts.consumed === undefined ? 0 : opts.consumed, error: null }).then(resolve, reject)
+        }
         if (mode === 'delete') {
           ops.push(`delete:${table}`)
           trace.push(`delete:${table}`)
@@ -81,7 +90,7 @@ function fakeDb(opts: { tenants?: Row[]; requests?: Row[]; profiles?: string[]; 
     return { data: (opts.profiles ?? []).includes(args.p_email), error: null }
   })
 
-  return { db: { from, rpc } as never, tables, ops, reads, trace, inserted, rpc }
+  return { db: { from, rpc } as never, tables, ops, reads, trace, inserted, rpc, countFilters }
 }
 
 function sender() {
@@ -215,7 +224,7 @@ describe('handleSignupRequest — rate limit', () => {
     expect(buckets()).toEqual(['signup-check'])
   })
 
-  it('un envío gasta signup-check, signup-ip (5/hora) y signup-email (3/hora), en ese orden', async () => {
+  it('un envío gasta signup-check, signup-ip (5/hora), signup-email (3/hora) y signup-global (20/hora), en ese orden', async () => {
     const { db } = fakeDb()
     const { send } = sender()
     await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
@@ -223,6 +232,7 @@ describe('handleSignupRequest — rate limit', () => {
       ['1.1.1.1', 'signup-check', 30, 3600],
       ['1.1.1.1', 'signup-ip', 5, 3600],
       ['ana@example.com', 'signup-email', 3, 3600],
+      ['all', 'signup-global', 20, 3600],
     ])
   })
 
@@ -251,6 +261,68 @@ describe('handleSignupRequest — rate limit', () => {
   })
 })
 
+describe('handleSignupRequest — topes globales', () => {
+  const CAPACITY = 'Ahora mismo no podemos crear más cuentas. Inténtalo más tarde.'
+  const previa = { id: 'r1', email: 'ana@example.com', slug: 'equipo-sol', status: 'pending', expires_at: '2999-01-01T00:00:00.000Z' }
+  let warn: ReturnType<typeof vi.spyOn>
+  beforeEach(() => { warn = vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+  afterEach(() => { warn.mockRestore() })
+  const loggedLimits = () => warn.mock.calls.map(c => JSON.parse(String(c[0])))
+
+  it.each([['sin cuenta', []], ['con cuenta', ['ana@example.com']]])(
+    'signup-global agotado (%s) → mensaje de capacidad, sin insertar, enviar ni tocar la solicitud vigente', async (_c, profiles) => {
+      denied('signup-global')
+      const { db, ops, tables } = fakeDb({ profiles, requests: [previa] })
+      const { send } = sender()
+      expect(await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })).toEqual({ ok: false, error: CAPACITY })
+      expect(ops).toEqual([])
+      expect(tables.signup_requests).toEqual([previa])
+      expect(send).not.toHaveBeenCalled()
+      expect(loggedLimits()).toEqual([expect.objectContaining({ service: 'signup', error: 'global_limit', limit: 'hourly_emails' })])
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('ana@example.com')
+    })
+
+  it.each([['sin cuenta', []], ['con cuenta', ['ana@example.com']]])(
+    '50 cuentas en 24 h (%s) → mensaje de capacidad y no gasta el tope por hora', async (_c, profiles) => {
+      const { db, ops, countFilters } = fakeDb({ profiles, consumed: 50 })
+      const { send } = sender()
+      expect(await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })).toEqual({ ok: false, error: CAPACITY })
+      expect(ops).toEqual([])
+      expect(send).not.toHaveBeenCalled()
+      expect(buckets()).not.toContain('signup-global')
+      expect(countFilters).toEqual([['eq', 'status', 'consumed'], ['gt', 'consumed_at', '2026-12-01T15:00:00.000Z']])
+      expect(loggedLimits()).toEqual([expect.objectContaining({ limit: 'daily_accounts', accounts_24h: 50 })])
+    })
+
+  it('con 49 cuentas se sigue registrando', async () => {
+    const { db } = fakeDb({ consumed: 49 })
+    const { send } = sender()
+    expect((await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })).ok).toBe(true)
+  })
+
+  it.each([['error de lectura', { countError: 'connection terminated' }], ['sin count', { consumed: null }]])(
+    '%s → error genérico, sin registrar a nadie', async (_c, opts) => {
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { db, ops } = fakeDb(opts)
+      const { send } = sender()
+      const res = await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
+      expect(res).toEqual({ ok: false, error: SIGNUP_GENERIC_ERROR })
+      expect(ops).toEqual([])
+      expect(send).not.toHaveBeenCalled()
+      expect(err.mock.calls.some(c => String(c[0]).includes('daily_count_failed'))).toBe(true)
+      err.mockRestore()
+    })
+
+  it('un límite por IP o correo agotado no gasta el tope global', async () => {
+    denied('signup-email')
+    const { db, trace } = fakeDb()
+    const { send } = sender()
+    await handleSignupRequest(valid, { ip: '1.1.1.1', db, send, now: NOW })
+    expect(buckets()).not.toContain('signup-global')
+    expect(trace).not.toContain('count:signup_requests')
+  })
+})
+
 describe('handleSignupRequest — entradas hostiles', () => {
   it.each([null, undefined, 'texto', 42, {}, { email: 7 }])('entrada malformada %j → rechazo sin excepción', async (input) => {
     const { db, ops } = fakeDb()
@@ -272,6 +344,9 @@ describe('handleSignupRequest — entradas hostiles', () => {
     ['dominio con barra', 'casas.com/'],
     ['puerto', 'evil.example:8080/x'],
     ['IP', '10.0.0.1/x'],
+    ['dirección entre ángulos', 'ITMANO <acceso@mail.itmano.com>'],
+    ['comillas', 'Equipo "Sol"'],
+    ['ángulo suelto', 'Equipo > Sol'],
     ['ancho completo (NFKC)', 'evil.example／x'],
   ])('nombre con %s → error de campo, sin límites ni envío', async (_caso, businessName) => {
     const { db, ops } = fakeDb()

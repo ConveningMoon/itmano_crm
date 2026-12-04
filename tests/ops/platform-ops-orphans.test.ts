@@ -37,6 +37,8 @@ vi.mock('@/lib/services/provider-readings', () => ({
   readAnthropicBilledDays: async () => ({ ok: true, byDay: {} }),
 }))
 
+vi.mock('@/lib/services/auth-settings', () => ({ readSignupSetting: async () => ({ ok: true, disabled: true }) }))
+
 import { runPlatformOps } from '@/lib/services/platform-ops'
 
 const orphanRpc = (impl: () => unknown) => rpc.mockImplementation(async (fn: string) =>

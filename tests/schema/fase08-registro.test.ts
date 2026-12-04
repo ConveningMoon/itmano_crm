@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { createClient } from '@supabase/supabase-js'
+import { createFreshAuthUser } from '@/lib/auth/fresh-user'
 
 // Node < 22 no trae WebSocket global y createClient lo exige al construirse.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -7,7 +8,8 @@ const ws = require('ws') as typeof WebSocket
 
 // Fase 8: la migración 20261202120000_fase08_registro añade signup_requests,
 // provision_tenant, auth_email_has_profile, auth_user_id_by_email y
-// tenants.onboarding_dismissed_at.
+// tenants.onboarding_dismissed_at. 20261202140000_fase08_usuario_nuevo añade
+// auth_discard_unprofiled_user.
 
 const URL  = process.env.NEXT_PUBLIC_SUPABASE_URL
 const KEY  = process.env.SUPABASE_SERVICE_ROLE_KEY
@@ -21,7 +23,13 @@ const opciones = {
 const PREFIJO = 'fase08-test'
 const SUFIJO = Date.now().toString(36)
 const idTenant = (n: string) => `${PREFIJO}-${n}-${SUFIJO}`
-const email = (n: string) => `${PREFIJO}-${n}-${SUFIJO}@itmano-test.example.com`
+// Todo correo pedido se limpia al final, lo cree el test o la función probada.
+const emails = new Set<string>()
+const email = (n: string) => {
+  const direccion = `${PREFIJO}-${n}-${SUFIJO}@itmano-test.example.com`
+  emails.add(direccion)
+  return direccion
+}
 
 describe.skipIf(!URL || !KEY || !ANON)('fase 8: registro autoservicio', () => {
   const admin = createClient(URL || 'http://localhost', KEY || 'x', opciones)
@@ -29,7 +37,6 @@ describe.skipIf(!URL || !KEY || !ANON)('fase 8: registro autoservicio', () => {
 
   const tenants: string[] = []
   const solicitudes: string[] = []
-  const usuarios: string[] = []
 
   const params = (id: string, extra: Record<string, unknown> = {}) => ({
     p_id: id,
@@ -65,17 +72,38 @@ describe.skipIf(!URL || !KEY || !ANON)('fase 8: registro autoservicio', () => {
   })
 
   afterAll(async () => {
-    if (solicitudes.length) await admin.from('signup_requests').delete().in('id', solicitudes)
-    if (tenants.length) {
-      await admin.from('lead_tags').delete().in('tenant_id', tenants)
-      await admin.from('user_profiles').delete().in('tenant_id', tenants)
-      await admin.from('subscriptions').delete().in('tenant_id', tenants)
-      await admin.from('tenants').delete().in('id', tenants)
+    // Las etiquetas por defecto disparan la creación de email_sequences, que
+    // apuntan al tenant y a la etiqueta sin cascada: van primero.
+    const fallos: string[] = []
+    const borrar = async (tabla: string, columna: string, valores: string[]) => {
+      if (!valores.length) return
+      const { error } = await admin.from(tabla).delete().in(columna, valores)
+      if (error) fallos.push(`${tabla}: ${error.message}`)
     }
-    for (const id of usuarios) await admin.auth.admin.deleteUser(id)
+    await borrar('signup_requests', 'id', solicitudes)
+    for (const tabla of ['email_sequence_steps', 'email_sequences', 'lead_tags', 'user_profiles', 'subscriptions']) {
+      await borrar(tabla, 'tenant_id', tenants)
+    }
+    await borrar('tenants', 'id', tenants)
+    for (const direccion of emails) {
+      const { data: id } = await admin.rpc('auth_user_id_by_email', { p_email: direccion })
+      if (!id) continue
+      const { error } = await admin.auth.admin.deleteUser(id as string)
+      if (error) fallos.push(`usuario: ${error.message}`)
+    }
     const { cleanupFixtures } = await import('../rls/setup')
     await cleanupFixtures()
-  })
+
+    expect(fallos).toEqual([])
+
+    // No queda nada de esta corrida, tampoco lo que un test creó sin apuntarlo.
+    const restos = await admin.from('tenants').select('id').like('id', `${PREFIJO}-%-${SUFIJO}`)
+    expect(restos.error).toBeNull()
+    expect(restos.data).toEqual([])
+    const pendientes = await admin.from('signup_requests').select('id').like('email', `%-${SUFIJO}@%`)
+    expect(pendientes.error).toBeNull()
+    expect(pendientes.data).toEqual([])
+  }, 60_000)
 
   it('anon y authenticated no pueden leer ni insertar en signup_requests', async () => {
     const { USER_A_EMAIL, asUser } = await import('../rls/setup')
@@ -138,7 +166,6 @@ describe.skipIf(!URL || !KEY || !ANON)('fase 8: registro autoservicio', () => {
       email: email('owner'), email_confirm: true,
     })
     expect(errU?.message).toBeUndefined()
-    usuarios.push(u.user!.id)
     const solicitud = await crearSolicitud(id)
 
     const { error } = await admin.rpc('provision_tenant', params(id, {
@@ -247,13 +274,105 @@ describe.skipIf(!URL || !KEY || !ANON)('fase 8: registro autoservicio', () => {
     expect((await admin.rpc('auth_user_id_by_email', { p_email: USER_A_EMAIL })).data).toBe(userAId)
 
     const { data: u } = await admin.auth.admin.createUser({ email: email('sinperfil'), email_confirm: true })
-    usuarios.push(u.user!.id)
     expect((await admin.rpc('auth_email_has_profile', { p_email: email('sinperfil') })).data).toBe(false)
     expect((await admin.rpc('auth_user_id_by_email', { p_email: email('sinperfil') })).data).toBe(u.user!.id)
 
     const inexistente = email('no-existe')
     expect((await admin.rpc('auth_email_has_profile', { p_email: inexistente })).data).toBe(false)
     expect((await admin.rpc('auth_user_id_by_email', { p_email: inexistente })).data).toBeNull()
+  })
+
+  describe('un usuario de Auth sin perfil nunca se reutiliza', () => {
+    const CLAVE = `Intruso_${SUFIJO}!`
+    const cliente = () => createClient(URL!, ANON!, opciones)
+
+    it('creado con contraseña y sin confirmar → otro UUID y la contraseña ya no sirve', async () => {
+      const correo = email('intruso')
+      const { data: u, error: errU } = await admin.auth.admin.createUser({ email: correo, password: CLAVE, email_confirm: false })
+      expect(errU?.message).toBeUndefined()
+
+      const nuevo = await createFreshAuthUser(admin as never, correo)
+      expect(nuevo.ok).toBe(true)
+      const userId = nuevo.ok ? nuevo.userId : ''
+      expect(userId).not.toBe(u.user!.id)
+      expect((await admin.rpc('auth_user_id_by_email', { p_email: correo })).data).toBe(userId)
+      expect((await admin.auth.admin.getUserById(u.user!.id)).data.user).toBeNull()
+      expect((await admin.auth.admin.getUserById(userId)).data.user?.email_confirmed_at).toBeTruthy()
+
+      const entrada = await cliente().auth.signInWithPassword({ email: correo, password: CLAVE })
+      expect(entrada.error?.code).toBe('invalid_credentials')
+      expect(entrada.data.session).toBeNull()
+    })
+
+    it('confirmado y con una sesión abierta → la sesión y la contraseña dejan de valer', async () => {
+      const correo = email('intruso-sesion')
+      const { data: u } = await admin.auth.admin.createUser({ email: correo, password: CLAVE, email_confirm: true })
+      const atacante = cliente()
+      // Control: antes del alta la contraseña sí abre sesión.
+      const antes = await atacante.auth.signInWithPassword({ email: correo, password: CLAVE })
+      expect(antes.error).toBeNull()
+      const sesion = antes.data.session!
+
+      const nuevo = await createFreshAuthUser(admin as never, correo.toUpperCase())
+      expect(nuevo.ok).toBe(true)
+      expect(nuevo.ok && nuevo.userId).not.toBe(u.user!.id)
+
+      expect((await atacante.auth.getUser(sesion.access_token)).data.user).toBeNull()
+      expect((await cliente().auth.refreshSession({ refresh_token: sesion.refresh_token })).data.session).toBeNull()
+      const despues = await cliente().auth.signInWithPassword({ email: correo, password: CLAVE })
+      expect(despues.error?.code).toBe('invalid_credentials')
+    })
+
+    it('con perfil → no se descarta ni se crea otro', async () => {
+      const m = await import('../rls/setup')
+      const { data: antes } = await admin.rpc('auth_user_id_by_email', { p_email: m.USER_A_EMAIL })
+      expect((await admin.rpc('auth_discard_unprofiled_user', { p_email: m.USER_A_EMAIL })).data).toBe(false)
+      expect(await createFreshAuthUser(admin as never, m.USER_A_EMAIL)).toEqual({ ok: false, reason: 'has_profile' })
+      expect((await admin.rpc('auth_user_id_by_email', { p_email: m.USER_A_EMAIL })).data).toBe(antes)
+      expect((await admin.rpc('auth_email_has_profile', { p_email: m.USER_A_EMAIL })).data).toBe(true)
+    })
+
+    it('un correo inexistente, vacío o nulo → false', async () => {
+      for (const p_email of [email('nadie'), '', null, '%']) {
+        const { data, error } = await admin.rpc('auth_discard_unprofiled_user', { p_email })
+        expect(error).toBeNull()
+        expect(data).toBe(false)
+      }
+    })
+
+    it('descartar y dar el alta a la vez: o hay tenant con su dueño, o no hay ninguno', async () => {
+      for (let i = 0; i < 5; i++) {
+        const id = idTenant(`dueno${i}`)
+        tenants.push(id)
+        const correo = email(`dueno${i}`)
+        const { data: u } = await admin.auth.admin.createUser({ email: correo, email_confirm: true })
+        const [alta, descarte] = await Promise.all([
+          admin.rpc('provision_tenant', params(id, { p_owner_user_id: u.user!.id })),
+          admin.rpc('auth_discard_unprofiled_user', { p_email: correo }),
+        ])
+        expect(descarte.error).toBeNull()
+        const perfiles = await admin.from('user_profiles').select('id').eq('tenant_id', id)
+        const creado = await admin.from('tenants').select('id').eq('id', id)
+        if (descarte.data) {
+          expect(alta.error?.code).toBe('23503')
+          expect(creado.data).toEqual([])
+        } else {
+          expect(alta.error).toBeNull()
+          expect(creado.data).toEqual([{ id }])
+          expect(perfiles.data).toEqual([{ id: u.user!.id }])
+        }
+      }
+    })
+
+    it('anon y authenticated no pueden descartar usuarios', async () => {
+      const { USER_A_EMAIL, asUser } = await import('../rls/setup')
+      const correo = email('victima')
+      const { data: u } = await admin.auth.admin.createUser({ email: correo, email_confirm: true })
+      for (const c of [anon, await asUser(USER_A_EMAIL)]) {
+        expect((await c.rpc('auth_discard_unprofiled_user', { p_email: correo })).error?.code).toBe('42501')
+      }
+      expect((await admin.rpc('auth_user_id_by_email', { p_email: correo })).data).toBe(u.user!.id)
+    })
   })
 
   it('anon no puede ejecutar las funciones de registro', async () => {

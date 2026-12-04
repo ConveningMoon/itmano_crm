@@ -8,7 +8,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { columns } from '@/lib/supabase/columns'
 import { getCurrentTenantContext } from '@/lib/auth/tenant-context'
 import { ADMIN_TENANT_COOKIE } from '@/lib/auth/admin-tenant'
-import { findAuthUserByEmail, normalizeEmail } from '@/lib/auth/admin-users'
+import { normalizeEmail } from '@/lib/auth/admin-users'
+import { createFreshAuthUser, findProfileByEmail } from '@/lib/auth/fresh-user'
 import { planAiBudgetUsd } from '@/lib/services/ai-budget'
 import type { SubscriptionPlan } from '@/lib/subscriptions'
 import { resendForAccount, resolveResendAccount, resendAccountConfigured } from '@/lib/resend'
@@ -660,47 +661,29 @@ export async function provisionOwner(
     return { ok: false, error: `${(tenant as { name: string }).name} ya tiene un owner asignado.` }
   }
 
-  // Find an existing auth user with this email, else create one (no password —
-  // login is Magic Link; email_confirm so the first link works immediately).
-  const found = await findAuthUserByEmail(email)
-  let userId: string
-  let created = false
-  if (found) {
-    userId = found.id
-  } else {
-    const { data: createdUser, error: createErr } = await supabase.auth.admin.createUser({
-      email,
-      email_confirm: true,
-    })
-    if (createErr || !createdUser?.user) {
-      return { ok: false, error: `No se pudo crear el usuario: ${createErr?.message ?? 'desconocido'}` }
+  // Always a brand-new auth user (no password — login is Magic Link; email_confirm
+  // so the first link works immediately). An auth user without a profile is
+  // discarded, never reused: someone else may hold its password. One that already
+  // has a profile (another tenant/role) is refused.
+  const owner = await createFreshAuthUser(supabase, email)
+  if (!owner.ok) {
+    if (owner.reason === 'error') {
+      return { ok: false, error: `No se pudo crear el usuario: ${owner.message}` }
     }
-    userId  = createdUser.user.id
-    created = true
-  }
-
-  // The user must not already have a profile (reused auth user from another
-  // tenant/role). A freshly created user never does.
-  const { data: existingProfile } = await supabase
-    .from('user_profiles')
-    .select('tenant_id, role')
-    .eq('id', userId)
-    .maybeSingle()
-  if (existingProfile) {
-    const p = existingProfile as { tenant_id: string | null; role: string }
-    const where = p.tenant_id ?? 'sin tenant'
-    return { ok: false, error: `Este email ya tiene un perfil (${ROLE_LABELS[p.role] ?? p.role} en ${where}).` }
+    const p = await findProfileByEmail(supabase, email)
+    if (!p) return { ok: false, error: 'Este email ya tiene un perfil.' }
+    return { ok: false, error: `Este email ya tiene un perfil (${ROLE_LABELS[p.role] ?? p.role} en ${p.tenant_id ?? 'sin tenant'}).` }
   }
 
   // RLS on user_profiles is SELECT-only; the admin client (service_role) is the
   // correct path for this insert.
   const { error: insertErr } = await supabase.from('user_profiles').insert({
-    id:        userId,
+    id:        owner.userId,
     tenant_id: parsed.data.tenantId,
     role:      'agent_owner',
   })
   if (insertErr) return { ok: false, error: insertErr.message }
 
   revalidatePath('/admin')
-  return { ok: true, email, created }
+  return { ok: true, email, created: true }
 }

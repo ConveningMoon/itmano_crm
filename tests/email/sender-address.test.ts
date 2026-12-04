@@ -7,7 +7,7 @@ import { senderFromForAgent, type SenderIdentity } from '@/lib/services/sender-i
 // dominio verificado del equipo; en el dominio compartido de ITMANO no cambia.
 
 const aj:     SenderIdentity = { account: 'aj',     from: 'Adriana <adriana@mail.ajrealestateva.com>' }
-const shared: SenderIdentity = { account: 'itmano', from: 'Equipo Test <test@mail.itmano.com>' }
+const shared: SenderIdentity = { account: 'itmano', from: '"Equipo Test" <test@mail.itmano.com>' }
 
 describe('senderFromForAgent', () => {
   it('usa el nombre del agente y la parte local de su email sobre el dominio del equipo', () => {

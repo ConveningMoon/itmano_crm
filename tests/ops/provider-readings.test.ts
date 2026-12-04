@@ -17,6 +17,7 @@ vi.mock('@/lib/services/platform-alerts', () => ({
   deliverPlatformAlerts: (...a: unknown[]) => deliver(...a),
   alertsTelegramText: () => '',
 }))
+vi.mock('@/lib/services/auth-settings', () => ({ readSignupSetting: async () => ({ ok: true, disabled: true }) }))
 vi.mock('next/server', () => ({ after: (cb: () => unknown) => { void cb() } }))
 
 import { readWaveSpeedBalance, readAnthropicBilledDays } from '@/lib/services/provider-readings'

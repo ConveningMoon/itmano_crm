@@ -17,6 +17,13 @@ export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
   // Rutas que src/proxy.ts deja pasar sin reescribir: en lm.itmano.com la primera
   // parte del path es el slug, y la página alojada del tenant no se serviría.
   'web', 'hp', 'nl', 'terminos', 'privacidad', 'reembolsos', 'unsubscribe',
+  // Remitentes: el slug es la parte local de <slug>@mail.itmano.com, el mismo
+  // dominio de los correos de la plataforma (authEmailFrom). Con uno de estos un
+  // cliente escribiría como si fuera ITMANO o un buzón de administración.
+  'acceso', 'noreply', 'no-reply', 'support', 'security', 'seguridad', 'billing',
+  'facturacion', 'pagos', 'cuenta', 'cuentas', 'info', 'hola', 'contacto',
+  'equipo', 'notificaciones', 'alertas', 'postmaster', 'abuse', 'hostmaster',
+  'webmaster', 'root',
   ...Object.keys(HOSTED_SUBDOMAIN_REWRITE),
 ])
 
@@ -41,19 +48,24 @@ export function slugError(slug: string): 'formato' | 'reservado' | null {
 }
 
 /**
- * ¿La dirección ya está tomada? Cuenta los tenants y las solicitudes de
- * registro vigentes de otra persona (`exceptEmail` deja reintentar a quien ya
- * la apartó). Lanza si la base falla: un error no significa que esté libre.
+ * ¿La dirección ya está tomada? Cuenta los tenants (por slug y por el id
+ * `tenant-<slug>` que les da provisionTenant: un slug cambiado deja el id) y las
+ * solicitudes de registro vigentes de otra persona (`exceptEmail` deja reintentar
+ * a quien ya la apartó). Lanza si la base falla: un error no significa que esté
+ * libre.
  */
 export async function isSlugTaken(db: AdminDb, slug: string, exceptEmail?: string): Promise<boolean> {
-  const { data: tenant, error: tenantError } = await db
+  const tenantBy = (column: 'slug' | 'id', value: string) => db
     .from('tenants')
     .select(columns('tenants', ['id']))
-    .eq('slug', slug)
+    .eq(column, value)
     .limit(1)
     .maybeSingle()
-  if (tenantError) throw new Error(`isSlugTaken (tenants): ${tenantError.message}`)
-  if (tenant) return true
+  const tenants = await Promise.all([tenantBy('slug', slug), tenantBy('id', `tenant-${slug}`)])
+  for (const { error } of tenants) {
+    if (error) throw new Error(`isSlugTaken (tenants): ${error.message}`)
+  }
+  if (tenants.some(({ data }) => data)) return true
 
   let q = db
     .from('signup_requests')

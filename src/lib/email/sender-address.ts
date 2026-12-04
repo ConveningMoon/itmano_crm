@@ -23,9 +23,9 @@ export function displayNameOf(from: string): string {
   return i > 0 ? cleanDisplayName(from.slice(0, i)) : ''
 }
 
-/** Nombre apto para la cabecera: sin comillas, ángulos ni saltos de línea. */
+/** Nombre apto para ir entre comillas en la cabecera: sin comillas, barra invertida (escaparía la de cierre), ángulos ni saltos de línea. */
 export function cleanDisplayName(name: string): string {
-  return name.replace(/["<>\r\n]/g, '').trim()
+  return name.replace(/["\\<>\r\n]/g, '').trim()
 }
 
 /** Parte local válida para un remitente: [a-z0-9._-], sin `+etiqueta` ni acentos. */

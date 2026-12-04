@@ -49,7 +49,7 @@ export function resolveSenderIdentity(
   opts: SenderIdentityOptions = {},
 ): SenderIdentity | null {
   const customAllowed = opts.customDomainAllowed ?? true
-  const shared = `${t.name} <${t.slug}@${ITMANO_SHARED_DOMAIN}>`
+  const shared = formatFrom(t.name, t.slug, ITMANO_SHARED_DOMAIN)
 
   // Degradado: dominio compartido y cuenta de ITMANO. Forzar la cuenta es
   // necesario — un from de mail.itmano.com no está verificado en la de A&J.

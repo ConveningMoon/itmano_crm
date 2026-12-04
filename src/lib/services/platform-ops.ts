@@ -2,7 +2,8 @@ import 'server-only'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getPlatformOpsInput } from '@/lib/data/platform-ops'
 import { buildOpsModel, type OpsModel } from '@/lib/ops/model'
-import { buildAlerts } from '@/lib/ops/alerts'
+import { buildAlerts, type AlertCandidate } from '@/lib/ops/alerts'
+import { readSignupSetting } from '@/lib/services/auth-settings'
 import { readAnthropicBilledDays, readWaveSpeedBalance } from '@/lib/services/provider-readings'
 import { alertsTelegramText, deliverPlatformAlerts } from '@/lib/services/platform-alerts'
 
@@ -12,6 +13,8 @@ import { alertsTelegramText, deliverPlatformAlerts } from '@/lib/services/platfo
 //   3. purga de lo que tiene más de RETENTION_DAYS,
 //   4. detección de archivos huérfanos de Storage (storage_orphans),
 //   5. purga de solicitudes de registro sin confirmar (signup_requests).
+// Antes de las alertas comprueba que el registro público de Supabase Auth siga
+// cerrado.
 // Cada paso corre aislado: uno que falla no impide los otros.
 
 const RETENTION_DAYS = 400
@@ -109,13 +112,36 @@ async function readProviders(db: Db, now: Date, report: PlatformOpsReport): Prom
   }
 }
 
+// Registro público de Supabase Auth. Los warnings sólo quedan en el log, que nadie
+// mira: además es una alerta por Telegram, una al día mientras dure. Que no se
+// pueda comprobar también lo es. Nunca rompe el cron.
+async function checkSignupClosed(now: Date, report: PlatformOpsReport): Promise<AlertCandidate[]> {
+  const setting = await readSignupSetting()
+    .catch((e: unknown) => ({ ok: false as const, reason: e instanceof Error ? e.message : String(e) }))
+  if (setting.ok && setting.disabled) return []
+
+  const period = now.toISOString().slice(0, 10)
+  if (!setting.ok) {
+    report.warnings.push(`auth: no se pudo comprobar el registro público (${setting.reason})`)
+    return [{
+      key: 'auth.signup_check_failed', period, severity: 'warn',
+      message: `Supabase Auth · no se pudo comprobar si el registro público está cerrado (${setting.reason}).`,
+    }]
+  }
+  report.warnings.push('auth: el registro público está abierto (disable_signup no es true)')
+  return [{
+    key: 'auth.signup_open', period, severity: 'critical',
+    message: 'Supabase Auth · el registro público está abierto: cualquiera puede crear usuarios con el correo de otra persona. Ciérralo en Authentication → Sign In / Providers → Allow new users to sign up.',
+  }]
+}
+
 export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOpsReport> {
   const db = createAdminClient()
   const report: PlatformOpsReport = { metrics: 0, alerts: { candidates: 0, new: 0, delivered: null }, purged: false, orphans: null, errors: [], warnings: [] }
 
   // 0. Lecturas externas en paralelo, ANTES de armar el modelo para que vea el
   //    saldo de hoy. Sus fallos son avisos, no errores.
-  await readProviders(db, now, report)
+  const [, signupAlerts] = await Promise.all([readProviders(db, now, report), checkSignupClosed(now, report)])
 
   const model = buildOpsModel(await getPlatformOpsInput(), now)
 
@@ -131,7 +157,7 @@ export async function runPlatformOps(now: Date = new Date()): Promise<PlatformOp
 
   // 2. Alertas: sólo las que no existían para su periodo se envían.
   try {
-    const candidates = buildAlerts(model, now)
+    const candidates = [...buildAlerts(model, now), ...signupAlerts]
     report.alerts.candidates = candidates.length
     if (candidates.length > 0) {
       const r = await deliverPlatformAlerts(db, candidates)

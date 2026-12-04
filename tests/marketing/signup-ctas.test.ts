@@ -52,6 +52,10 @@ describe('tabla de precios en pantallas angostas', () => {
     expect(before).toContain('Elegir {PLANS[key].label}')
     expect(PRICING.match(/href=\{registroHref\(key\)\}/g)).toHaveLength(2)
     expect(PLANES).toMatch(/@media \(max-width: 720px\)[^}]*\.pl-cta-stack \{ display: flex/)
+    // En el mismo bloque se oculta la fila de botones de la tabla: si no, salen dos veces.
+    const media = /@media \(max-width: 720px\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/.exec(PLANES)?.[1] ?? ''
+    expect(media).toContain('.pl-cta-stack { display: flex')
+    expect(media).toContain('.pl-table tfoot { display: none; }')
   })
 })
 
@@ -62,6 +66,6 @@ describe('login y términos', () => {
 
   it('términos §3 ya no dice que no hay registro autoservicio', () => {
     expect(TERMINOS.replace(/\s+/g, ' ')).not.toMatch(/no hay registro autoservicio/i)
-    expect(TERMINOS.replace(/\s+/g, ' ')).toContain('itmano.com/registro')
+    expect(TERMINOS.replace(/\s+/g, ' ')).toContain('en app.itmano.com/registro')
   })
 })

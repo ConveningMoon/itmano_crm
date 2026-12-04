@@ -4,6 +4,7 @@ import type { createAdminClient } from '@/lib/supabase/admin'
 import { normalizeEmail } from '@/lib/auth/admin-users'
 import { appOrigin } from '@/lib/images/image-route'
 import { checkKeyedRateLimit, rateLimitKey } from '@/lib/security/public-rate-limit'
+import { columns } from '@/lib/supabase/columns'
 import { isSlugTaken, slugError, SLUG_MAX, SLUG_MIN } from '@/lib/tenants/slug'
 import type { BillingCycle, SubscriptionPlan } from '@/lib/subscriptions'
 import { isDisposableEmail } from './disposable-domains'
@@ -16,7 +17,7 @@ import { newSignupToken } from './token'
 //
 // Orden: formato (zod, reservados, desechables) sin base ni límites → límite de
 // comprobaciones por IP → slug y perfil → límites de envío por IP y por correo →
-// solicitud y correo. Un error de formato o una dirección ocupada no gastan los
+// topes globales → solicitud y correo. Un error de formato o una dirección ocupada no gastan los
 // envíos por hora de una persona real.
 //
 // Tras pasar la validación, la respuesta, las consultas y su orden son los mismos
@@ -33,9 +34,20 @@ const CHECK_LIMIT = 30
 /** Correos de registro por IP y por destinatario. */
 const IP_LIMIT = 5
 const EMAIL_LIMIT = 3
+/**
+ * Topes de toda la plataforma, para un abuso repartido entre muchas IPs y
+ * correos. Correos de registro por hora (cuota de Resend y reputación del
+ * dominio) y altas en 24 h (cada una trae presupuesto de IA de la prueba). Subirlos
+ * es una decisión de operación: un pico real de registros también los toca.
+ */
+const GLOBAL_EMAIL_LIMIT = 20
+const GLOBAL_EMAIL_KEY = 'all'
+const DAILY_ACCOUNT_LIMIT = 50
+const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000
 
 export const SIGNUP_GENERIC_ERROR = 'No pudimos procesar tu registro. Intenta de nuevo en unos minutos.'
 const RATE_LIMITED_ERROR = 'Hiciste demasiados intentos. Espera una hora y vuelve a intentarlo.'
+const CAPACITY_ERROR = 'Ahora mismo no podemos crear más cuentas. Inténtalo más tarde.'
 const SLUG_TAKEN = 'Esa dirección ya está en uso'
 /** signup_requests.error de una solicitud señuelo: nunca se puede confirmar. */
 export const ACCOUNT_EXISTS = 'account_exists'
@@ -66,13 +78,15 @@ export type SendFn = (email: SignupEmail) => Promise<{ ok: boolean }>
 
 const NAME_REJECTED = 'Usa sólo el nombre de tu negocio, sin enlaces ni caracteres especiales.'
 const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u
+// El nombre también es el remitente visible del tenant ("Nombre" <slug@…>).
+const HEADER_UNSAFE = /[<>"]/
 // Esquema, "www." o dominio (o IP) seguido de ruta. "casas.com" a secas es un
 // nombre legítimo.
 const URL_LIKE = /:\/\/|www\.|\.(?:\p{L}{2,}|xn--[a-z0-9-]+|\d{1,3})(?::\d+)?\//iu
 
 function looksLikeSpam(name: string): boolean {
   // NFKC: "evil.example／x" con caracteres de ancho completo se ve igual.
-  return CONTROL_OR_FORMAT.test(name) || URL_LIKE.test(name.normalize('NFKC'))
+  return CONTROL_OR_FORMAT.test(name) || HEADER_UNSAFE.test(name) || URL_LIKE.test(name.normalize('NFKC'))
 }
 
 export const SignupSchema = z
@@ -127,6 +141,27 @@ function logFailure(step: string, detail: string): SignupResult {
   return { ok: false, error: SIGNUP_GENERIC_ERROR }
 }
 
+/**
+ * Topes globales. Se consultan igual tenga o no cuenta el correo. El de altas se
+ * lee antes para no gastar un envío; si no se puede leer, no se registra a nadie.
+ */
+async function checkGlobalLimits(db: AdminDb, now: Date): Promise<SignupResult | null> {
+  const { count, error } = await db
+    .from('signup_requests')
+    .select(columns('signup_requests', ['id']), { count: 'exact', head: true })
+    .eq('status', 'consumed')
+    .gt('consumed_at', new Date(now.getTime() - DAILY_WINDOW_MS).toISOString())
+  if (error || count === null) return logFailure('daily_count_failed', error?.message ?? 'sin count')
+
+  const limit =
+    count >= DAILY_ACCOUNT_LIMIT ? 'daily_accounts'
+    : !(await checkKeyedRateLimit(GLOBAL_EMAIL_KEY, 'signup-global', GLOBAL_EMAIL_LIMIT, RATE_WINDOW_S)) ? 'hourly_emails'
+    : null
+  if (!limit) return null
+  console.warn(JSON.stringify({ service: 'signup', error: 'global_limit', limit, accounts_24h: count }))
+  return { ok: false, error: CAPACITY_ERROR }
+}
+
 export async function handleSignupRequest(
   input: unknown,
   ctx: { ip: string; db: AdminDb; send: SendFn; now?: Date },
@@ -163,9 +198,12 @@ export async function handleSignupRequest(
     return { ok: false, error: RATE_LIMITED_ERROR }
   }
 
+  const now = ctx.now ?? new Date()
+  const overLimit = await checkGlobalLimits(ctx.db, now)
+  if (overLimit) return overLimit
+
   const origin = appOrigin()
   const hasAccount = profile.data === true
-  const now = ctx.now ?? new Date()
   const { token, hash } = newSignupToken()
 
   // Insertar → enviar → borrar las anteriores: si algo falla a mitad, el enlace

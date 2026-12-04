@@ -35,7 +35,7 @@ export default function TerminosPage() {
 
       <h2>3. Cuentas</h2>
       <p>
-        Puedes crear una cuenta en itmano.com/registro con un correo que
+        Puedes crear una cuenta en app.itmano.com/registro con un correo que
         verificas; también podemos crearla por ti. El acceso es mediante enlaces de un solo uso
         enviados al correo registrado (sin contraseñas). Eres responsable de
         mantener el control del buzón de correo asociado a tu cuenta y de la
