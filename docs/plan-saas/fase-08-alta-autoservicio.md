@@ -44,7 +44,7 @@ Decisiones tomadas al implementar:
       `/admin/operacion`.
 - [ ] **Dylan** — desactivar "Allow new users to sign up" en sandbox y producción
       (sin tocar el proveedor Email).
-- [ ] Migración `fase08_usuario_nuevo` en producción **antes del merge**: sin ella,
+- [x] Migración `fase08_usuario_nuevo` en producción (2026-12-04), antes del merge: sin ella,
       el registro, el alta de owners y las invitaciones fallan (cerrado, sin
       reutilizar usuarios).
 - [ ] **Dylan** — prueba de punta a punta en sandbox (registro de prueba, registro
