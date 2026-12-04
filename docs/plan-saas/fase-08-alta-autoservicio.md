@@ -3,26 +3,58 @@
 **Objetivo:** pagar, configurar y usar sin hablar con ITMANO. Es la fase
 grande: conviene dividirla en sub-PRs (8A a 8F).
 
-## Decisiones previas
+## Decisiones (Dylan, 2026-12-01/02)
 
-- **D2** — Prueba sin tarjeta (recomendado) con email verificado, $25 de IA,
-  dominio compartido y degradación al día 15 (D5).
+- **D2** — Prueba sin tarjeta: email verificado, $25 de IA, dominio compartido
+  y degradación al día 15 (D5).
 - **D3** — Partner con precio de catálogo y asientos.
-- Antiabuso: rate limit por IP y por email, bloqueo de dominios de email
-  desechables y, si hace falta, Vercel BotID en el formulario.
+- Plan de pago elegido en el registro: checkout de Paddle justo después; si lo
+  cierra, queda en la prueba estándar (Growth, 14 días).
+- Antiabuso: límites de intentos, dominios de correo desechables y Vercel BotID
+  básico. Sin aprobación manual.
+- Los datos del registro esperan en `signup_requests`; usuario y tenant se crean
+  al confirmar el correo.
+
+Decisiones tomadas al implementar:
+
+- El slug se elige en el registro y queda fijo (id, remitente y URLs salen de él).
+- El usuario lo crea el servidor y nunca se reutiliza uno de Auth sin perfil (se
+  descarta con `auth_discard_unprofiled_user` y se crea otro): el registro público
+  de Supabase estaba abierto y alguien podía preparar una cuenta con el correo de
+  otra persona. Lo mismo en `provisionOwner` e `inviteAgentAccess`.
+- Topes globales: 20 correos de registro por hora y ninguna solicitud nueva con 50
+  altas en 24 h. Slugs reservados también para remitentes (`acceso`, `noreply`…). El enlace lleva
+  a una página con botón, para que un escáner de correo no lo consuma.
+- Un email que ya tiene cuenta guarda una solicitud señuelo (`error =
+  'account_exists'`) que no se puede confirmar, para no revelar quién tiene cuenta.
+- Los límites 5/h por IP y 3/h por email sólo cuentan al enviar un correo; las
+  comprobaciones de slug tienen el suyo (30/h por IP).
+- El checklist sólo lo ven los tenants creados después de esta fase y se cierra
+  solo al completarse (no vuelve si después se deshace un paso).
+- "Tu web" se marca con el primer envío de un formulario, evento o lead magnet; no
+  hay botón "Probar conexión". El dominio propio entra con 8C.
 
 ## 8A — Registro
 
-- [ ] `/registro` público (marketing): nombre del negocio, email y plan
-      elegido (o "probar 14 días"). Crea el usuario con Magic Link
-      (`shouldCreateUser: true` **sólo** en este flujo; el login sigue cerrado
-      a registros) y, al confirmar el email, crea el tenant con la lógica de
-      `createTenant` extraída a un servicio compartido con el Centro de control.
-- [ ] Slug generado desde el nombre, único, editable en el onboarding.
-- [ ] Si eligió un plan de pago: checkout de Paddle tras crear el tenant (fase 5).
-- [ ] El `super_admin` recibe un aviso de Telegram por alta nueva.
+- [x] `/registro` público, con el plan o la prueba.
+- [x] `/registro/confirmar`: crea usuario, tenant (RPC `provision_tenant`, todo o
+      nada) y sesión.
+- [x] Checkout de Paddle tras crear el tenant si eligió plan de pago.
+- [x] Aviso de Telegram al `super_admin` y sección "Registros" en
+      `/admin/operacion`.
+- [ ] **Dylan** — desactivar "Allow new users to sign up" en sandbox y producción
+      (sin tocar el proveedor Email).
+- [ ] Migración `fase08_usuario_nuevo` en producción **antes del merge**: sin ella,
+      el registro, el alta de owners y las invitaciones fallan (cerrado, sin
+      reutilizar usuarios).
+- [ ] **Dylan** — prueba de punta a punta en sandbox (registro de prueba, registro
+      con plan de pago, BotID en un despliegue). Hasta entonces, usuario, sesión,
+      Paddle y Telegram sólo están probados simulados.
 
 ## 8B — Asistente de configuración (checklist persistente)
+
+Hecho: pasos 1 a 7, derivados de los datos (`src/lib/onboarding/steps.ts`), sin
+tabla de pasos. Alcance original:
 
 Una tarjeta "Configura tu cuenta" en el dashboard con pasos que se marcan
 solos al cumplirse (no por clic), guardados en `tenant_onboarding_steps` o

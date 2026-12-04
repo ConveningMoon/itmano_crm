@@ -33,7 +33,7 @@ cerrar la fase 8, actualiza esa sección de `product.md`.
 | 5 | Cobros con Paddle Live | [fase-05-cobros-paddle.md](fase-05-cobros-paddle.md) | 1 | 🟨 código mergeado (PR #313 y #314); faltan el catálogo y las variables en Paddle sandbox y Live, la prueba de punta a punta y el primer cobro real |
 | 6 | Límites del plan en código | [fase-06-limites-plan.md](fase-06-limites-plan.md) | 5 | ✅ mergeada con el PR #317 (2026-11-28) |
 | 7 | Telegram autoservicio | [fase-07-telegram.md](fase-07-telegram.md) | — | ✅ mergeada con los PR #319 y #320 (2026-11-30); webhook registrado y prueba de punta a punta hecha en sandbox |
-| 8 | Alta y onboarding autoservicio | [fase-08-alta-autoservicio.md](fase-08-alta-autoservicio.md) | 3, 5, 6, 7 | 🟨 8A+8B en `feat/saas-fase-08-alta` (2026-12-02) |
+| 8 | Alta y onboarding autoservicio | [fase-08-alta-autoservicio.md](fase-08-alta-autoservicio.md) | 3, 5, 6, 7 | 🟨 8A+8B en `feat/saas-fase-08-alta` (2026-12-04): migraciones `fase08_registro` y `fase08_registro_reclamo` en producción; faltan `fase08_usuario_nuevo` en producción (antes del merge), el PR y la prueba de punta a punta |
 | 9 | Proveedores de IA: gasto y crédito real | [fase-09-proveedores-ia.md](fase-09-proveedores-ia.md) | 2 | ✅ mergeada con el PR #318 (2026-11-29) |
 | 10 | Legal, soporte y operación SaaS | [fase-10-legal-soporte.md](fase-10-legal-soporte.md) | 8 | ⬜ pendiente |
 | 11 | Supabase Pro (al final) | [fase-11-supabase-pro.md](fase-11-supabase-pro.md) | todas | ⬜ pendiente |
@@ -75,6 +75,7 @@ necesita casi todo lo anterior.
 | 2026-11-28 | D4: límite de leads blando; aviso al 80%, bloqueo de altas manuales, importaciones y API de agente al 110%; el intake nunca se bloquea. |
 | 2026-11-28 | D5: la prueba sin pago se degrada sola al día 15 (estado `expired`), con avisos a 3 días y el día del vencimiento. |
 | 2026-11-29 | D7: crédito de IA prepagado y manual; alerta con saldo < $5 o < 3 días al ritmo actual. |
+| 2026-12-02 | D2: la prueba de 14 días no pide tarjeta (email verificado, sin dominio propio). Con plan de pago, checkout justo después del registro; si lo cierra, queda en prueba. Antiabuso: límites de intentos, correos desechables y BotID básico. |
 
 ## Decisiones pendientes de Dylan
 
@@ -83,7 +84,6 @@ Cada fase las repite donde aplican. Respóndelas antes de empezar esa fase.
 | # | Pregunta | Recomendación | Fase |
 |---|---|---|---|
 | D1 | ¿Qué plan tiene hoy la cuenta de Resend de ITMANO? | Si es Free (100/día), pasar a Pro ($20) antes del primer cliente nuevo | 3 |
-| D2 | ¿La prueba de 14 días pide tarjeta? | Sin tarjeta, pero con verificación de email y sin dominio propio | 8 |
 | D6 | Envíos masivos de A&J con Resend Free (100/día) | Repartir el envío en días o que A&J suba de plan; decidir con A&J | 3 |
 | D8 | ¿A dónde van las respuestas de un equipo con dominio propio? (el MX del dominio es su buzón real) | Subdominio de respuestas (`reply.dominio.com`) con reenvío al agente | 3, 8 |
 
@@ -174,3 +174,11 @@ Anota aquí, con fecha, lo que una fase descubrió y cambia a otra.
   periodo, < 10 % de los 5 GB de Free. Vercel no devuelve `s-maxage` al
   navegador (sólo `max-age`); para comprobar el CDN mira `x-vercel-cache`
   (MISS y luego HIT). En Windows, `curl` necesita `--ssl-no-revoke`.
+- 2026-12-02 — Fase 8: Supabase Auth tenía el registro público abierto (`disable_signup=false`) en sandbox y producción; debe estar cerrado y el cron `platform-ops` avisa si no lo está. El único registro es
+  `/registro` y el usuario lo crea el servidor al confirmar el correo. Todo tenant nuevo
+  (registro o Centro de control) nace con `provisionTenant()`
+  (`src/lib/tenants/provision.ts`, RPC `provision_tenant`, todo o nada). Los slugs se
+  validan sólo con `src/lib/tenants/slug.ts`; una ruta pública nueva en la raíz debe
+  añadirse a `RESERVED_SLUGS` y al matcher de `src/proxy.ts`, que ahora compara palabras
+  completas. `getTenantRow` lee `onboarding_dismissed_at`: las migraciones de esta fase
+  van a producción antes que el código.
