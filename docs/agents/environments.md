@@ -160,7 +160,7 @@ Cambiar Supabase a sandbox no neutraliza automáticamente otras credenciales:
 `NEXT_PUBLIC_SUPABASE_URL` no apunta al proyecto de PRODUCCIÓN, los correos se
 SIMULAN (id `simulated_…`, sin llamar a Resend) salvo que todos sus
 destinatarios sean `@resend.dev` o estén en `EMAIL_TEST_ALLOWLIST` (emails o
-`@dominio` separados por comas). Falla cerrado: un entorno mal configurado
+`@dominio` separados por comas, punto y coma, espacios o saltos de línea). Falla cerrado: un entorno mal configurado
 simula en vez de enviar. Para probar entregas y webhooks reales usa
 `delivered@resend.dev`, `bounced@resend.dev` y `complained@resend.dev`.
 

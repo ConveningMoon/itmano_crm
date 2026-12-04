@@ -36,6 +36,16 @@ describe('send guard', () => {
     expect(g.allows('otro@test.com')).toBe(false)
   })
 
+  it('acepta la allowlist separada por saltos de línea, punto y coma o espacios', () => {
+    // El panel de Vercel guarda una lista pegada en varias líneas con "\n": con
+    // sólo comas, toda la lista era una única dirección y nada pasaba.
+    const g = sendGuardFromEnv({ ...SANDBOX, EMAIL_TEST_ALLOWLIST: 'uno@test.com\ndos@test.com\r\ntres@test.com; @equipo.com cuatro@test.com' })
+    for (const a of ['uno@test.com', 'dos@test.com', 'tres@test.com', 'cuatro@test.com', 'x@equipo.com']) {
+      expect(g.allows(a)).toBe(true)
+    }
+    expect(g.allows('otro@test.com')).toBe(false)
+  })
+
   it('un correo pasa sólo si pasan todos sus destinatarios', () => {
     const g = sendGuardFromEnv(SANDBOX)
     expect(emailAllowed(g, { to: 'delivered@resend.dev' })).toBe(true)

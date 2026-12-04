@@ -16,7 +16,8 @@
 //     complained@…), que reciben sin afectar la reputación del dominio y
 //     disparan los webhooks reales;
 //   · lo que diga EMAIL_TEST_ALLOWLIST: emails exactos o dominios "@ejemplo.com"
-//     separados por comas.
+//     separados por comas, punto y coma, espacios o saltos de línea (el panel de
+//     Vercel guarda una lista pegada en varias líneas con "\n").
 // Todo lo demás se simula: no sale nada y el llamador recibe un id sintético,
 // para que el flujo completo (email_sends, contadores, UI) se pueda probar.
 //
@@ -52,7 +53,7 @@ export function bareAddress(value: string): string {
 export function sendGuardFromEnv(env: Record<string, string | undefined>): SendGuard {
   const restricted = supabaseRefFromUrl(env.NEXT_PUBLIC_SUPABASE_URL) !== PRODUCTION_SUPABASE_REF
   const extra = (env.EMAIL_TEST_ALLOWLIST ?? '')
-    .split(',')
+    .split(/[\s,;]+/)
     .map(s => s.trim().toLowerCase())
     .filter(Boolean)
   const domains = [...ALWAYS_ALLOWED_DOMAINS, ...extra.filter(s => s.startsWith('@'))]
